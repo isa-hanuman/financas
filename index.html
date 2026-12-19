@@ -142,7 +142,7 @@ const telas = {
       const v = soma(s.filter((t) => t.grupo === g));
       return barra(nome, brl(v), total ? v / total * 100 : 0, cor, `data-aba="${g}"`);
     }).join('');
-    const saldos = estado.contas.map((c) => `<div class="row"><span>${esc(c.apelido)}</span><b>${c.saldo < 0 ? '−' : ''}${brl(c.saldo ?? 0)}</b></div>`).join('') || '<p class="sub">Nenhuma conta conectada ainda.</p>';
+    const saldos = estado.contas.map((c) => `<div class="row"><span>${esc(c.apelido)}${c.tipo === 'CREDIT' ? ' <span class="sub">fatura aberta</span>' : ''}</span><b>${c.saldo < 0 ? '−' : ''}${brl(c.saldo ?? 0)}</b></div>`).join('') || '<p class="sub">Nenhuma conta conectada ainda.</p>';
     const ultima = estado.contas.map((c) => c.saldo_em).filter(Boolean).sort().pop();
     const internas = doMes().filter((t) => t.eh_transferencia_propria && (t.valor < 0 || !t.par_transferencia_id));
     return `<h1>Saíram ${brl(total)} em ${nomeMes(mes).split(' ')[0]}</h1><div class="sub">Entraram ${brl(soma(entradas(doMes())))}</div>${comparacao()}
