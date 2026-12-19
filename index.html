@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Finanças</title>
+<meta name="theme-color" content="#0f1217">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0f1217;color:#e8eaed;font:16px/1.45 Literata,Georgia,serif;font-variant-numeric:tabular-nums}
+main{max-width:640px;margin:0 auto;padding:calc(16px + env(safe-area-inset-top)) 14px calc(90px + env(safe-area-inset-bottom))}
+h1{font-size:28px;line-height:1.2;margin:8px 0 2px}h2{font-size:18px;margin:24px 0 8px}
+.sub{color:#9aa3ae;font-size:14px}
+.card{background:#191e26;border-radius:14px;padding:14px;margin:10px 0;overflow-wrap:anywhere}
+.lugar{border-top:4px solid var(--c)}.lugar b.v{color:var(--c)}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.row>span:last-child,.row>b:last-child{white-space:nowrap}
+.dia{font-size:14px;padding:7px 0;border-top:1px solid #2a313c;cursor:pointer}
+button,input,select{font:inherit;border-radius:10px;border:1px solid #2f3742;background:#222935;color:inherit;padding:10px 12px}
+input,select{width:100%;margin:6px 0}
+button{cursor:pointer}button.pri{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.barra{display:block;width:100%;text-align:left;margin:8px 0;background:#191e26;border:0;padding:12px}
+.trilho{height:8px;background:#0f1217;border-radius:6px;margin-top:8px;overflow:hidden}
+.trilho i{display:block;height:100%;border-radius:6px;background:var(--c,#74b8f5)}
+.selo{font-size:11px;border:1px solid #586171;color:#9aa3ae;border-radius:6px;padding:0 5px;margin-left:6px}
+.aviso{border:1px solid #ffb454;color:#ffb454}
+nav{position:fixed;left:0;right:0;bottom:0;background:#141920;border-top:1px solid #2a313c;display:flex;overflow-x:auto;padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1 0 auto;border:0;background:none;font-size:13px;color:#9aa3ae;padding:8px 10px}
+nav button.on{color:#e8eaed;font-weight:700}
+dialog{background:#191e26;color:inherit;border:1px solid #2f3742;border-radius:14px;width:min(92vw,420px)}
+label.check{display:flex;gap:8px;align-items:center;margin:8px 0}label.check input{width:auto}
+</style>
+</head>
+<body>
+<main id="app"><p class="sub">Carregando…</p></main>
+<nav id="nav" hidden></nav>
+<dialog id="dlg"></dialog>
+<script type="module">
+// Preencher depois de criar o projeto no Supabase. A chave "anon/publishable" é pública; o RLS protege os dados.
+const SUPABASE_URL = 'https://piobxjcsavxqdjfsylwt.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_vBxyyZ6EqIjQW4z-joQx6g_evjP7mp8';
+
+const DEMO = !SUPABASE_URL || new URLSearchParams(location.search).has('demo');
+const CORES = ['#ff7a80','#74b8f5','#7bd88f','#ffb454','#c792ea','#4fd1c5','#f78fb3','#e6c84f','#9aa8ff','#ff9e64','#a3e635','#f472b6'];
+const GRUPOS = { compras:['Compras e lugares','#74b8f5'], contas:['Contas e impostos','#c792ea'], fora_curva:['Fora da curva','#ff9e64'], pix_pequeno:['Pix abaixo de R$ 100','#7bd88f'] };
+const CATEGORIAS = ['Padaria','Mercado','Empório e distribuidora','Restaurante, lanche e delivery','Carro','Papelaria, loja e cinema','Pet','Doação','Contas e impostos','Não identificado'];
+const ABAS = { inicio:'Início', compras:'Compras', contas:'Contas', fora_curva:'Fora da curva', pix_pequeno:'Pix', entradas:'Entradas', ajustes:'Ajustes' };
+
+const $ = (s) => document.querySelector(s);
+const app = $('#app'), dlg = $('#dlg');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const brl = (v) => Math.abs(v).toLocaleString('pt-BR', { style:'currency', currency:'BRL' });
+const data = (d) => new Date(d + 'T12:00:00').toLocaleDateString('pt-BR', { weekday:'short', day:'2-digit', month:'2-digit' });
+const nomeMes = (m) => new Date(m + '-15T12:00:00').toLocaleDateString('pt-BR', { month:'long', year:'numeric' });
+const soma = (l) => Math.round(l.reduce((s, t) => s + Math.abs(t.valor) * 100, 0)) / 100;
+const hojeLocal = () => new Date().toLocaleDateString('en-CA');
+const quebrado = (v) => v < 0 && Math.round(Math.abs(v) * 100) % 500 !== 0;
+
+let sb, estado = { txs:[], contas:[], regras:[], log:[], cfg:{ corte_pix:100 } };
+let aba = 'inicio', mes = hojeLocal().slice(0, 7);
+
+function ok(r) { if (r.error) throw new Error(r.error.message); return r.data; }
+async function todas(tabela) {
+  const l = [];
+  for (let de = 0; ; de += 1000) {
+    const p = ok(await sb.from(tabela).select('*').order('id').range(de, de + 999));
+    l.push(...p); if (p.length < 1000) return l;
+  }
+}
+
+async function carregar() {
+  if (DEMO) { if (!estado.txs.length) estado = demo(); return; }
+  const [txs, contas, regras, log, cfg] = await Promise.all([
+    todas('transactions'), todas('accounts'), todas('rules'),
+    sb.from('sync_log').select('*').order('quando', { ascending:false }).limit(30).then(ok),
+    sb.from('settings').select('*').maybeSingle().then(ok),
+  ]);
+  estado = { txs: txs.map((t) => ({ ...t, valor:Number(t.valor) })), contas, regras, log, cfg: cfg ?? { corte_pix:100 } };
+}
+
+async function funcao(acao) {
+  const { data:r, error } = await sb.functions.invoke('sync-pluggy', { body:{ acao } });
+  if (error) throw new Error('A sincronização falhou. Veja os Ajustes.');
+  return r;
+}
+
+const doMes = () => estado.txs.filter((t) => t.data.startsWith(mes));
+const saidas = (l) => l.filter((t) => t.valor < 0 && !t.eh_transferencia_propria);
+const entradas = (l) => l.filter((t) => t.valor > 0 && !t.eh_transferencia_propria);
+const conta = (id) => estado.contas.find((c) => c.id === id)?.apelido ?? '';
+
+function agrupar(l, chave) {
+  const m = new Map();
+  for (const t of l) { const k = chave(t); if (!m.has(k)) m.set(k, []); m.get(k).push(t); }
+  return [...m];
+}
+
+const linha = (t) => `<div class="row dia" data-tx="${esc(t.id)}"><span>${data(t.data)} · ${esc(conta(t.account_id))}${quebrado(t.valor) ? '<span class="selo">quebrado</span>' : ''}</span><span>${brl(t.valor)}</span></div>`;
+
+function cartoes(l) {
+  return agrupar(l, (t) => t.nome_final)
+    .sort((a, b) => b[1].length - a[1].length || soma(b[1]) - soma(a[1]))
+    .map(([nome, ts], i) => `<div class="card lugar" style="--c:${CORES[i % CORES.length]}">
+      <div class="row"><b>${esc(nome)}</b><b class="v">${brl(soma(ts))}</b></div>
+      <div class="sub">${ts.length}× · média ${brl(soma(ts) / ts.length)}</div>
+      ${ts.sort((a, b) => b.data.localeCompare(a.data)).map(linha).join('')}</div>`).join('') || '<p class="sub">Nada neste mês.</p>';
+}
+
+const barra = (rotulo, valor, pct, cor, attrs) => `<button class="barra" style="--c:${cor}" ${attrs}><span class="row"><span>${esc(rotulo)}</span><b>${valor}</b></span><div class="trilho"><i style="width:${pct}%"></i></div></button>`;
+
+function avisos() {
+  const vistos = new Set();
+  return estado.log.filter((l) => !vistos.has(l.item_id) && vistos.add(l.item_id))
+    .filter((l) => l.status !== 'ok')
+    .map((l) => `<div class="card aviso">${l.status === 'reconectar' ? 'Reconectar o banco' : 'Erro ao atualizar'} ${esc(l.apelido)}</div>`).join('');
+}
+
+function comparacao() {
+  const d = new Date(mes + '-15T12:00:00'); d.setMonth(d.getMonth() - 1);
+  const ant = d.toLocaleDateString('en-CA').slice(0, 7);
+  const atual = mes === hojeLocal().slice(0, 7);
+  const dia = atual ? Number(hojeLocal().slice(8)) : 31;
+  const ate = (m) => soma(saidas(estado.txs.filter((t) => t.data.startsWith(m) && Number(t.data.slice(8)) <= dia)));
+  if (!estado.txs.some((t) => t.data.startsWith(ant))) return '';
+  return `<p class="sub">${atual ? `Até dia ${dia}` : 'No mês'}: ${brl(ate(mes))} em ${nomeMes(mes)}, ${brl(ate(ant))} em ${nomeMes(ant)}.</p>`;
+}
+
+const tela = (g) => {
+  const l = saidas(doMes()).filter((t) => t.grupo === g);
+  return `<h1>${GRUPOS[g][0]}</h1><div class="sub">${brl(soma(l))}</div>${cartoes(l)}`;
+};
+
+const telas = {
+  inicio() {
+    const s = saidas(doMes()), total = soma(s);
+    const grupos = Object.entries(GRUPOS).map(([g, [nome, cor]]) => {
+      const v = soma(s.filter((t) => t.grupo === g));
+      return barra(nome, brl(v), total ? v / total * 100 : 0, cor, `data-aba="${g}"`);
+    }).join('');
+    const saldos = estado.contas.map((c) => `<div class="row"><span>${esc(c.apelido)}</span><b>${c.saldo < 0 ? '−' : ''}${brl(c.saldo ?? 0)}</b></div>`).join('') || '<p class="sub">Nenhuma conta conectada ainda.</p>';
+    const ultima = estado.contas.map((c) => c.saldo_em).filter(Boolean).sort().pop();
+    const internas = doMes().filter((t) => t.eh_transferencia_propria && (t.valor < 0 || !t.par_transferencia_id));
+    return `<h1>Saíram ${brl(total)} em ${nomeMes(mes).split(' ')[0]}</h1><div class="sub">Entraram ${brl(soma(entradas(doMes())))}</div>${comparacao()}
+      <div class="card">${saldos}${ultima ? `<div class="sub">Atualizado em ${new Date(ultima).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short' })}</div>` : ''}</div>
+      <button class="pri" id="atualizar">Atualizar agora</button>${grupos}
+      ${internas.length ? `<h2>Entre minhas contas</h2><div class="card">${internas.map(linha).join('')}</div>` : ''}`;
+  },
+  compras() {
+    const cats = agrupar(saidas(doMes()).filter((t) => t.grupo === 'compras'), (t) => t.categoria ?? 'Não identificado')
+      .sort((a, b) => (a[0] === 'Não identificado') - (b[0] === 'Não identificado') || b[1].length - a[1].length);
+    const max = Math.max(1, ...cats.map(([, l]) => l.length));
+    return `<h1>Compras e lugares</h1>` + cats.map(([c, l], i) => barra(c, `${l.length}× · ${brl(soma(l))}`, l.length / max * 100, CORES[i % CORES.length], `data-ir="cat${i}"`)).join('')
+      + cats.map(([c, l], i) => `<h2 id="cat${i}">${esc(c)}</h2>${cartoes(l)}`).join('');
+  },
+  contas: () => tela('contas'),
+  fora_curva: () => tela('fora_curva'),
+  pix_pequeno: () => tela('pix_pequeno'),
+  entradas() {
+    const l = agrupar(entradas(doMes()), (t) => t.nome_final).sort((a, b) => soma(b[1]) - soma(a[1]));
+    return `<h1>Entradas</h1><div class="sub">${brl(soma(entradas(doMes())))}</div>` + (l.map(([n, ts]) => `<div class="card"><div class="row"><b>${esc(n)}</b><b>${brl(soma(ts))}</b></div>${ts.map(linha).join('')}</div>`).join('') || '<p class="sub">Nada neste mês.</p>');
+  },
+  ajustes() {
+    return `<h1>Ajustes</h1><h2>Corte do "Fora da curva"</h2><form id="corte"><input type="number" step="0.01" min="0" name="v" value="${Number(estado.cfg.corte_pix)}"><button class="pri">Salvar</button></form>
+      <h2>Contas conectadas</h2>${estado.contas.map((c) => {
+        const l = estado.log.find((x) => x.item_id === c.item_id);
+        return `<div class="card"><b>${esc(c.apelido)}</b><div class="sub">${l ? `${new Date(l.quando).toLocaleString('pt-BR')} · ${esc(l.status)} · ${l.novas} novas` : 'sem sincronização'}</div></div>`;
+      }).join('') || '<p class="sub">Nenhuma.</p>'}
+      <h2>Regras (${estado.regras.length})</h2><button data-regra="">Nova regra</button>
+      ${estado.regras.map((r) => `<div class="card row" data-regra="${esc(r.id)}"><span>${esc(r.padrao)}</span><span class="sub">${esc(r.nome_final || '(nome limpo)')}</span></div>`).join('')}
+      ${DEMO ? '' : '<p><button id="sair">Sair</button></p>'}`;
+  },
+};
+
+function desenhar() {
+  const meses = [...new Set([hojeLocal().slice(0, 7), ...estado.txs.map((t) => t.data.slice(0, 7))])].sort().reverse();
+  app.innerHTML = (DEMO ? '<div class="card aviso">Demonstração: dados inventados.</div>' : '') + avisos()
+    + (aba === 'ajustes' ? '' : `<select id="mes" aria-label="Mês">${meses.map((m) => `<option value="${m}" ${m === mes ? 'selected' : ''}>${nomeMes(m)}</option>`).join('')}</select>`)
+    + telas[aba]();
+  $('#nav').hidden = false;
+  $('#nav').innerHTML = Object.entries(ABAS).map(([k, v]) => `<button data-aba="${k}" class="${k === aba ? 'on' : ''}">${v}</button>`).join('');
+}
+
+const opcoes = (atual) => CATEGORIAS.map((c) => `<option ${c === atual ? 'selected' : ''}>${c}</option>`).join('');
+
+function editarTx(t) {
+  dlg.innerHTML = `<form id="ftx" data-id="${esc(t.id)}"><p class="sub">${esc(t.descricao_original)}</p>
+    <label>Nome<input name="nome" required value="${esc(t.nome_final)}"></label>
+    <label>Categoria<select name="cat">${opcoes(t.categoria)}</select></label>
+    <label class="check"><input type="checkbox" name="sempre" checked> Aplicar sempre que aparecer esse nome</label>
+    <button class="pri">Salvar</button> <button type="button" data-fechar>Cancelar</button></form>`;
+  dlg.showModal();
+}
+
+function editarRegra(r) {
+  dlg.innerHTML = `<form id="freg" data-id="${esc(r?.id ?? '')}">
+    <label>Aparece no extrato<input name="padrao" required value="${esc(r?.padrao)}"></label>
+    <label>Nome final (vazio = nome limpo)<input name="nome" value="${esc(r?.nome_final)}"></label>
+    <label>Categoria<select name="cat">${opcoes(r?.categoria)}</select></label>
+    <button class="pri">Salvar</button> <button type="button" data-fechar>Cancelar</button>
+    ${r ? `<button type="button" data-apagar="${esc(r.id)}">Apagar</button>` : ''}</form>`;
+  dlg.showModal();
+}
+
+async function aplicarRegras() {
+  if (!DEMO) { await funcao('reclassificar'); await carregar(); }
+}
+
+async function tentar(fn) {
+  try { await fn(); desenhar(); } catch (e) { alert(e.message); desenhar(); }
+}
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-aba],[data-ir],[data-tx],[data-regra],[data-fechar],[data-apagar],#atualizar,#sair');
+  if (!el) return;
+  const d = el.dataset;
+  if (d.aba) { aba = d.aba; desenhar(); scrollTo(0, 0); }
+  else if (d.ir) $('#' + d.ir).scrollIntoView({ behavior:'smooth' });
+  else if (d.tx) editarTx(estado.txs.find((t) => t.id === d.tx));
+  else if (d.regra !== undefined) editarRegra(estado.regras.find((r) => r.id === d.regra));
+  else if (d.fechar !== undefined) dlg.close();
+  else if (d.apagar) { if (confirm('Apagar esta regra?')) tentar(async () => {
+      if (DEMO) estado.regras = estado.regras.filter((r) => r.id !== d.apagar);
+      else ok(await sb.from('rules').delete().eq('id', d.apagar));
+      await aplicarRegras(); dlg.close();
+    }); }
+  else if (el.id === 'atualizar') { el.disabled = true; el.textContent = 'Atualizando…'; tentar(async () => { if (!DEMO) { await funcao('sync'); await carregar(); } }); }
+  else if (el.id === 'sair') sb.auth.signOut().then(() => location.reload());
+});
+
+document.addEventListener('change', (e) => { if (e.target.id === 'mes') { mes = e.target.value; desenhar(); } });
+
+document.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = e.target, v = Object.fromEntries(new FormData(f));
+  if (f.id === 'login') return entrar(v);
+  tentar(async () => {
+    if (f.id === 'corte') {
+      const corte_pix = Number(v.v);
+      if (DEMO) {
+        estado.cfg.corte_pix = corte_pix;
+        for (const t of estado.txs) if (['pix_pequeno', 'fora_curva'].includes(t.grupo)) t.grupo = Math.abs(t.valor) < corte_pix ? 'pix_pequeno' : 'fora_curva';
+      } else {
+        ok(await sb.from('settings').upsert({ user_id:(await sb.auth.getUser()).data.user.id, corte_pix }));
+        estado.cfg.corte_pix = corte_pix; await aplicarRegras();
+      }
+      return;
+    }
+    if (f.id === 'ftx') {
+      const t = estado.txs.find((x) => x.id === f.dataset.id);
+      const grupo = t.eh_transferencia_propria ? 'interna' : t.valor > 0 ? 'entrada' : v.cat === 'Contas e impostos' ? 'contas' : 'compras';
+      const campos = { nome_final:v.nome, categoria:v.cat, grupo };
+      if (v.sempre) {
+        const chave = t.contraparte_nome || t.descricao_original;
+        const regra = { padrao:chave, nome_final:v.nome, categoria:v.cat, prioridade:100 };
+        if (DEMO) {
+          for (const x of estado.txs) if ((x.contraparte_nome || x.descricao_original) === chave) Object.assign(x, campos);
+          estado.regras.push({ id:'r' + Date.now(), ...regra });
+        } else { ok(await sb.from('rules').insert(regra)); await aplicarRegras(); }
+      } else {
+        if (!DEMO) ok(await sb.from('transactions').update({ ...campos, editado_por_mim:true }).eq('id', t.id));
+        Object.assign(t, campos, { editado_por_mim:true });
+      }
+    } else if (f.id === 'freg') {
+      const regra = { padrao:v.padrao, nome_final:v.nome || null, categoria:v.cat, prioridade:100 };
+      if (DEMO) {
+        const r = estado.regras.find((x) => x.id === f.dataset.id);
+        r ? Object.assign(r, regra) : estado.regras.push({ id:'r' + Date.now(), ...regra });
+      } else {
+        ok(f.dataset.id ? await sb.from('rules').update(regra).eq('id', f.dataset.id) : await sb.from('rules').insert(regra));
+        await aplicarRegras();
+      }
+    }
+    dlg.close();
+  });
+});
+
+function demo() {
+  const m = hojeLocal().slice(0, 7);
+  const d = new Date(m + '-15T12:00:00'); d.setMonth(d.getMonth() - 1);
+  const ant = d.toLocaleDateString('en-CA').slice(0, 7);
+  let n = 0;
+  const t = (dia, valor, nome, categoria, grupo, account_id = 'a', mesT = m, extra = {}) => ({ id:'t' + ++n, data:`${mesT}-${String(dia).padStart(2, '0')}`, valor, nome_final:nome, descricao_original:nome.toUpperCase(), categoria, grupo, account_id, eh_transferencia_propria:grupo === 'interna', ...extra });
+  return {
+    contas:[{ id:'a', item_id:'1', apelido:'Banco A', saldo:2345.67, saldo_em:new Date().toISOString() }, { id:'b', item_id:'2', apelido:'Banco B', saldo:812.4, saldo_em:new Date().toISOString() }],
+    txs:[
+      t(2, -14.5, 'Padaria Exemplo', 'Padaria', 'compras'), t(5, -22.75, 'Padaria Exemplo', 'Padaria', 'compras'), t(9, -18, 'Padaria Exemplo', 'Padaria', 'compras', 'b'),
+      t(3, -186.9, 'Mercado Modelo', 'Mercado', 'compras'), t(11, -92.3, 'Mercado Modelo', 'Mercado', 'compras'), t(7, -55, 'Lanchonete Teste', 'Restaurante, lanche e delivery', 'compras', 'b'),
+      t(12, -34, 'Loja Desconhecida', 'Não identificado', 'compras'), t(10, -240.18, 'Energia Exemplo', 'Contas e impostos', 'contas'),
+      t(8, -150, 'Pessoa Fictícia Um', 'Não identificado', 'fora_curva'), t(14, -20, 'Pessoa Fictícia Dois', 'Não identificado', 'pix_pequeno'),
+      t(1, 3200, 'Cliente Exemplo', 'Não identificado', 'entrada'),
+      t(4, -500, 'Transferência', 'Não identificado', 'interna', 'a', m, { par_transferencia_id:'x' }),
+      t(6, -610, 'Mercado Modelo', 'Mercado', 'compras', 'a', ant),
+    ],
+    regras:[{ id:'r1', padrao:'PADARIA EXEMPLO', nome_final:'Padaria Exemplo', categoria:'Padaria' }],
+    log:[], cfg:{ corte_pix:100 },
+  };
+}
+
+function telaLogin(erro = '') {
+  app.innerHTML = `<h1>Finanças</h1><form id="login" class="card"><input name="email" type="email" placeholder="E-mail" autocomplete="username" required><input name="password" type="password" placeholder="Senha" autocomplete="current-password" required><button class="pri">Entrar</button><p class="sub">${esc(erro)}</p></form>`;
+}
+
+async function entrar(v) {
+  const { error } = await sb.auth.signInWithPassword(v);
+  if (error) return telaLogin('E-mail ou senha não conferem.');
+  await tentar(carregar);
+}
+
+(async () => {
+  try {
+    if (!DEMO) {
+      const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+      sb = createClient(SUPABASE_URL, SUPABASE_KEY);
+      if (!(await sb.auth.getSession()).data.session) return telaLogin();
+    }
+    await carregar(); desenhar();
+  } catch (e) { app.innerHTML = `<div class="card aviso">Não consegui carregar: ${esc(e.message)}</div>`; }
+})();
+</script>
+</body>
+</html>
