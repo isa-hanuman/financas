@@ -40,8 +40,9 @@ function diaLocal(iso: string) {
 }
 
 // deno-lint-ignore no-explicit-any
-function paraLinha(t: any, accountId: string) {
-  const saida = t.type === 'DEBIT';
+function paraLinha(t: any, accountId: string, cartao: boolean) {
+  // No cartão, compra vem positiva e pagamento negativo; vale o sinal, não o "type".
+  const saida = cartao ? (t.amountInAccountCurrency ?? t.amount) > 0 : t.type === 'DEBIT';
   const outro = saida ? t.paymentData?.receiver : t.paymentData?.payer;
   const valor = Math.abs(t.amountInAccountCurrency ?? t.amount);
   return {
@@ -54,6 +55,7 @@ function paraLinha(t: any, accountId: string) {
     tipo_pagamento: t.paymentData?.paymentMethod ?? t.operationType ?? null,
     contraparte_nome: outro?.name ?? t.merchant?.name ?? null,
     contraparte_doc: outro?.documentNumber?.value ?? t.merchant?.cnpj ?? null,
+    pendente: t.status === 'PENDING',
   };
 }
 
@@ -67,13 +69,14 @@ async function todas(tabela: string) {
 }
 
 async function reclassificar() {
-  const [txs, regras, cfg] = await Promise.all([
+  const [txs, regras, contas, cfg] = await Promise.all([
     todas('transactions'),
     todas('rules'),
+    todas('accounts'),
     db.from('settings').select('*').eq('user_id', OWNER).maybeSingle().then(ok),
   ]);
   const antes = txs.map((t) => ({ ...t, valor: Number(t.valor) }));
-  const depois = classificarTodas(antes, regras, cfg ?? {});
+  const depois = classificarTodas(antes, regras, { ...cfg, cartoes: contas.filter((c) => c.tipo === 'CREDIT').map((c) => c.id) });
   const campos = ['nome_final', 'categoria', 'grupo', 'eh_transferencia_propria', 'par_transferencia_id'];
   const mudou = depois.filter((t, i) => campos.some((c) => t[c] !== antes[i][c]));
   for (let i = 0; i < mudou.length; i += 500) ok(await db.from('transactions').upsert(mudou.slice(i, i + 500)));
@@ -90,18 +93,22 @@ async function sincronizarItem(itemId: string, apelido: string, key: string) {
   const desde = ultimo?.[0] ? new Date(Date.parse(ultimo[0].quando) - 7 * 864e5).toISOString().slice(0, 10) : '';
 
   let novas = 0;
-  const { results: contas } = await pluggy(`/accounts?itemId=${itemId}&type=BANK`, key);
+  const { results: contas } = await pluggy(`/accounts?itemId=${itemId}`, key);
   for (const c of contas) {
+    const cartao = c.type === 'CREDIT';
     const conta = ok(await db.from('accounts').upsert({
       user_id: OWNER, pluggy_account_id: c.id, item_id: itemId,
-      banco: apelido.split(' ')[0], apelido, numero: c.number, saldo: c.balance, saldo_em: new Date().toISOString(),
+      banco: apelido.split(' ')[0], apelido: cartao ? `${apelido} cartão` : apelido, tipo: cartao ? 'CREDIT' : 'BANK', numero: c.number, saldo: c.balance, saldo_em: new Date().toISOString(),
     }, { onConflict: 'pluggy_account_id' }).select('id').single())!;
 
-    let query = `?accountId=${c.id}` + (desde ? `&dateFrom=${desde}` : '');
+    // O cartão é lido inteiro, porque compras pendentes antigas ainda mudam.
+    let query = `?accountId=${c.id}` + (desde && !cartao ? `&dateFrom=${desde}` : '');
+    const vistas = new Set<string>();
     while (query) {
       const pagina = await pluggy(`/v2/transactions${query}`, key);
       // deno-lint-ignore no-explicit-any
-      const linhas = pagina.results.filter((t: any) => t.status !== 'PENDING').map((t: any) => paraLinha(t, conta.id));
+      const linhas = pagina.results.filter((t: any) => cartao || t.status !== 'PENDING').map((t: any) => paraLinha(t, conta.id, cartao));
+      for (const l of linhas) vistas.add(l.pluggy_tx_id);
       if (linhas.length) {
         // Em lotes de 100 para o endereço da consulta não ficar grande demais.
         for (let i = 0; i < linhas.length; i += 100) {
@@ -114,6 +121,12 @@ async function sincronizarItem(itemId: string, apelido: string, key: string) {
         }
       }
       query = pagina.next ?? '';
+    }
+    if (cartao) {
+      // Compra pendente que sumiu (cancelada ou trocada pela definitiva) é apagada, para não contar em dobro.
+      const pendentes = ok(await db.from('transactions').select('id,pluggy_tx_id').eq('account_id', conta.id).eq('pendente', true))!;
+      const sumiram = pendentes.filter((p: { pluggy_tx_id: string }) => !vistas.has(p.pluggy_tx_id)).map((p: { id: string }) => p.id);
+      for (let i = 0; i < sumiram.length; i += 100) ok(await db.from('transactions').delete().in('id', sumiram.slice(i, i + 100)));
     }
   }
   return { novas, status: precisaReconectar ? 'reconectar' : 'ok', erro: precisaReconectar ? item.executionStatus ?? item.status : null };

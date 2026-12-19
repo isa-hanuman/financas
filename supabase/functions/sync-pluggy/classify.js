@@ -102,12 +102,35 @@ export function classificar(tx, regras, cfg = {}) {
   return { nome_final, categoria, grupo };
 }
 
+const PAGAMENTO_NO_CARTAO = /PAGAMENTO|PGTO/;
+const FATURA_NA_CONTA = /FATURA|CARTAO DE CREDITO/;
+const textoDe = (t) => normalizar(`${t.descricao_original} ${t.tipo_pagamento ?? ''}`);
+
+// Fatura: o pagamento no cartão é sempre interno. A saída na conta só é interna se o cartão pago
+// está conectado (há um pagamento de mesmo valor em até 5 dias); senão ela continua sendo gasto.
+export function acharFaturas(txs, cartoes) {
+  const noCartao = txs.filter((t) => cartoes.has(t.account_id) && t.valor > 0 && PAGAMENTO_NO_CARTAO.test(textoDe(t)));
+  const internas = new Set(noCartao.map((t) => t.id));
+  const pares = new Map();
+  for (const s of txs) {
+    if (cartoes.has(s.account_id) || s.valor >= 0 || !FATURA_NA_CONTA.test(textoDe(s))) continue;
+    const p = noCartao.find((x) => !pares.has(x.id) && Math.round(x.valor * 100) === Math.round(-s.valor * 100) && Math.abs(dia(x.data) - dia(s.data)) <= 5);
+    if (p) { pares.set(p.id, s.id); pares.set(s.id, p.id); internas.add(s.id); }
+  }
+  return { internas, pares };
+}
+
 // Reclassifica tudo. O que foi editado à mão nunca é sobrescrito.
 export function classificarTodas(txs, regras, cfg = {}) {
-  const pares = acharPares(txs.filter((t) => !t.editado_por_mim));
+  const livres = txs.filter((t) => !t.editado_por_mim);
+  const cartoes = new Set(cfg.cartoes ?? []);
+  const fatura = acharFaturas(livres, cartoes);
+  // Compra no cartão nunca forma par com entrada em conta.
+  const pares = acharPares(livres.filter((t) => !cartoes.has(t.account_id) && !fatura.pares.has(t.id)));
+  for (const [a, b] of fatura.pares) pares.set(a, b);
   return txs.map((t) => {
     if (t.editado_por_mim) return t;
-    const interna = pares.has(t.id) || ehMovimentoProprio(t, cfg);
+    const interna = pares.has(t.id) || fatura.internas.has(t.id) || ehMovimentoProprio(t, cfg);
     const c = classificar(t, regras, cfg);
     return {
       ...t, ...c,
