@@ -34,6 +34,7 @@ nav button{flex:1 0 auto;border:0;background:none;font-size:13px;color:#9aa3ae;p
 nav button.on{color:#e8eaed;font-weight:700}
 dialog{background:#191e26;color:inherit;border:1px solid #2f3742;border-radius:14px;width:min(92vw,420px)}
 label.check{display:flex;gap:8px;align-items:center;margin:8px 0}label.check input{width:auto}
+@media print{body{background:#fff;color:#000}nav,select,button,.aviso{display:none!important}.card{background:none;border:1px solid #ccc;break-inside:avoid}.sub{color:#444}main{padding:0}}
 </style>
 </head>
 <body>
@@ -41,6 +42,8 @@ label.check{display:flex;gap:8px;align-items:center;margin:8px 0}label.check inp
 <nav id="nav" hidden></nav>
 <dialog id="dlg"></dialog>
 <script type="module">
+import { orcamentos, contasMei, situacaoDas, assinaturas, meta, proximaFatura } from './funcoes.js';
+
 // Preencher depois de criar o projeto no Supabase. A chave "anon/publishable" é pública; o RLS protege os dados.
 const SUPABASE_URL = 'https://piobxjcsavxqdjfsylwt.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_vBxyyZ6EqIjQW4z-joQx6g_evjP7mp8';
@@ -49,7 +52,7 @@ const DEMO = !SUPABASE_URL || new URLSearchParams(location.search).has('demo');
 const CORES = ['#ff7a80','#74b8f5','#7bd88f','#ffb454','#c792ea','#4fd1c5','#f78fb3','#e6c84f','#9aa8ff','#ff9e64','#a3e635','#f472b6'];
 const GRUPOS = { compras:['Compras e lugares','#74b8f5'], contas:['Contas e impostos','#c792ea'], fora_curva:['Fora da curva','#ff9e64'], pix_pequeno:['Pix abaixo de R$ 100','#7bd88f'] };
 const CATEGORIAS = ['Padaria','Mercado','Empório e distribuidora','Restaurante, lanche e delivery','Carro','Papelaria, loja e cinema','Pet','Doação','Contas e impostos','Não identificado'];
-const ABAS = { inicio:'Início', compras:'Compras', contas:'Contas', fora_curva:'Fora da curva', pix_pequeno:'Pix', entradas:'Entradas', ajustes:'Ajustes' };
+const ABAS = { inicio:'Início', compras:'Compras', contas:'Contas', fora_curva:'Fora da curva', pix_pequeno:'Pix', entradas:'Entradas', orcamento:'Orçamento', assinaturas:'Assinaturas', metas:'Metas', relatorio:'Relatório', ajustes:'Ajustes' };
 
 const $ = (s) => document.querySelector(s);
 const app = $('#app'), dlg = $('#dlg');
@@ -62,7 +65,7 @@ const hojeLocal = () => new Date().toLocaleDateString('en-CA');
 const quebrado = (v) => v < 0 && Math.round(Math.abs(v) * 100) % 500 !== 0;
 
 let sb, estado = { txs:[], contas:[], regras:[], log:[], cfg:{ corte_pix:100 } };
-let aba = 'inicio', mes = hojeLocal().slice(0, 7);
+let aba = 'inicio', mes = hojeLocal().slice(0, 7), visao = 'tudo';
 
 function ok(r) { if (r.error) throw new Error(r.error.message); return r.data; }
 async function todas(tabela) {
@@ -89,7 +92,30 @@ async function funcao(acao) {
   return r;
 }
 
-const doMes = () => estado.txs.filter((t) => t.data.startsWith(mes));
+const mei = () => contasMei(estado.contas, estado.cfg.contas_mei);
+const daVisao = (id) => visao === 'tudo' || mei().has(id) === (visao === 'mei');
+const visiveis = () => estado.txs.filter((t) => daVisao(t.account_id));
+const doMes = () => visiveis().filter((t) => t.data.startsWith(mes));
+const dm = (iso) => iso.slice(8) + '/' + iso.slice(5, 7);
+const quando = (n) => n < 0 ? `venceu há ${-n} dia(s)` : n === 0 ? 'vence hoje' : n === 1 ? 'vence amanhã' : `vence em ${n} dias`;
+
+async function salvarCfg(campos) {
+  if (!DEMO) ok(await sb.from('settings').upsert({ user_id:(await sb.auth.getUser()).data.user.id, ...campos }));
+  Object.assign(estado.cfg, campos);
+}
+
+function lembretes() {
+  const hoje = hojeLocal(), l = [];
+  const das = situacaoDas(estado.txs, hoje, estado.cfg.das_pagos);
+  if (mei().size && !das.pago && das.dias <= 10) l.push(`DAS do MEI ${quando(das.dias)} (${dm(das.vence)}). <button data-das="${das.mes}">Já paguei</button>`);
+  for (const c of estado.contas.filter((c) => c.tipo === 'CREDIT' && c.saldo > 0)) {
+    const f = proximaFatura(c, estado.cfg.dias_fatura?.[c.id], hoje);
+    if (f && f.dias <= 7) l.push(`Fatura ${esc(c.apelido)} ${quando(f.dias)} (${dm(f.vence)}): ${brl(c.saldo)} em aberto.`);
+  }
+  for (const o of orcamentos(visiveis(), hoje.slice(0, 7), estado.cfg.orcamentos)) if (o.status !== 'ok')
+    l.push(`${esc(o.categoria)}: ${o.status === 'estourou' ? 'orçamento estourado' : 'orçamento quase no limite'} (${brl(o.usado)} de ${brl(o.limite)}).`);
+  return l.map((x) => `<div class="card aviso">${x}</div>`).join('');
+}
 const saidas = (l) => l.filter((t) => t.valor < 0 && !t.eh_transferencia_propria);
 const entradas = (l) => l.filter((t) => t.valor > 0 && !t.eh_transferencia_propria);
 const conta = (id) => estado.contas.find((c) => c.id === id)?.apelido ?? '';
@@ -125,8 +151,8 @@ function comparacao() {
   const ant = d.toLocaleDateString('en-CA').slice(0, 7);
   const atual = mes === hojeLocal().slice(0, 7);
   const dia = atual ? Number(hojeLocal().slice(8)) : 31;
-  const ate = (m) => soma(saidas(estado.txs.filter((t) => t.data.startsWith(m) && Number(t.data.slice(8)) <= dia)));
-  if (!estado.txs.some((t) => t.data.startsWith(ant))) return '';
+  const ate = (m) => soma(saidas(visiveis().filter((t) => t.data.startsWith(m) && Number(t.data.slice(8)) <= dia)));
+  if (!visiveis().some((t) => t.data.startsWith(ant))) return '';
   return `<p class="sub">${atual ? `Até dia ${dia}` : 'No mês'}: ${brl(ate(mes))} em ${nomeMes(mes)}, ${brl(ate(ant))} em ${nomeMes(ant)}.</p>`;
 }
 
@@ -142,10 +168,10 @@ const telas = {
       const v = soma(s.filter((t) => t.grupo === g));
       return barra(nome, brl(v), total ? v / total * 100 : 0, cor, `data-aba="${g}"`);
     }).join('');
-    const saldos = estado.contas.map((c) => `<div class="row"><span>${esc(c.apelido)}${c.tipo === 'CREDIT' ? ' <span class="sub">fatura aberta</span>' : ''}</span><b>${c.saldo < 0 ? '−' : ''}${brl(c.saldo ?? 0)}</b></div>`).join('') || '<p class="sub">Nenhuma conta conectada ainda.</p>';
+    const saldos = estado.contas.filter((c) => daVisao(c.id)).map((c) => `<div class="row"><span>${esc(c.apelido)}${c.tipo === 'CREDIT' ? ' <span class="sub">fatura aberta</span>' : ''}</span><b>${c.saldo < 0 ? '−' : ''}${brl(c.saldo ?? 0)}</b></div>`).join('') || '<p class="sub">Nenhuma conta conectada ainda.</p>';
     const ultima = estado.contas.map((c) => c.saldo_em).filter(Boolean).sort().pop();
     const internas = doMes().filter((t) => t.eh_transferencia_propria && (t.valor < 0 || !t.par_transferencia_id));
-    return `<h1>Saíram ${brl(total)} em ${nomeMes(mes).split(' ')[0]}</h1><div class="sub">Entraram ${brl(soma(entradas(doMes())))}</div>${comparacao()}
+    return `<h1>Saíram ${brl(total)} em ${nomeMes(mes).split(' ')[0]}</h1><div class="sub">Entraram ${brl(soma(entradas(doMes())))}</div>${comparacao()}${lembretes()}
       <div class="card">${saldos}${ultima ? `<div class="sub">Atualizado em ${new Date(ultima).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short' })}</div>` : ''}</div>
       <button class="pri" id="atualizar">Atualizar agora</button>${grupos}
       ${internas.length ? `<h2>Entre minhas contas</h2><div class="card">${internas.map(linha).join('')}</div>` : ''}`;
@@ -164,6 +190,35 @@ const telas = {
     const l = agrupar(entradas(doMes()), (t) => t.nome_final).sort((a, b) => soma(b[1]) - soma(a[1]));
     return `<h1>Entradas</h1><div class="sub">${brl(soma(entradas(doMes())))}</div>` + (l.map(([n, ts]) => `<div class="card"><div class="row"><b>${esc(n)}</b><b>${brl(soma(ts))}</b></div>${ts.map(linha).join('')}</div>`).join('') || '<p class="sub">Nada neste mês.</p>');
   },
+  orcamento() {
+    const lim = estado.cfg.orcamentos ?? {};
+    const andamento = orcamentos(visiveis(), mes, lim).map((o) => `<div class="card" style="--c:${o.status === 'estourou' ? '#ff7a80' : o.status === 'perto' ? '#ffb454' : '#7bd88f'}"><div class="row"><span>${esc(o.categoria)}</span><b>${brl(o.usado)} de ${brl(o.limite)}</b></div><div class="trilho"><i style="width:${Math.min(100, o.pct)}%"></i></div></div>`).join('');
+    return `<h1>Orçamento</h1>${andamento || '<p class="sub">Nenhum limite definido.</p>'}<h2>Limites por mês</h2><form id="orc">${CATEGORIAS.map((c, i) => `<label>${c}<input type="number" step="0.01" min="0" name="c${i}" value="${lim[c] ?? ''}" placeholder="sem limite"></label>`).join('')}<button class="pri">Salvar limites</button></form>`;
+  },
+  assinaturas() {
+    const l = assinaturas(visiveis(), hojeLocal());
+    return `<h1>Assinaturas</h1><div class="sub">${brl(soma(l))} por mês em cobranças que se repetem</div>` + (l.map((a) => `<div class="card"><div class="row"><b>${esc(a.nome)}</b><b>${brl(a.valor)}</b></div><div class="sub">por volta do dia ${a.dia} · ${a.vezes} meses seguidos</div></div>`).join('') || '<p class="sub">Aparecem depois de 2 meses seguidos de extrato.</p>');
+  },
+  metas() {
+    const l = estado.cfg.metas ?? [];
+    return `<h1>Metas</h1><button class="pri" data-meta="">Nova meta</button>` + l.map((m, i) => {
+      const r = meta(m, hojeLocal());
+      return barra(m.nome, `${brl(m.guardado ?? 0)} de ${brl(m.alvo)}`, r.pct, '#7bd88f', `data-meta="${i}"`)
+        + `<p class="sub">${!r.falta ? 'Meta alcançada.' : r.atrasada ? `Prazo passou. Faltam ${brl(r.falta)}.` : `Faltam ${brl(r.falta)}${r.porMes ? ` · guarde ${brl(r.porMes)} por mês até ${dm(m.prazo)}/${m.prazo.slice(0, 4)}` : ''}.`}</p>`;
+    }).join('');
+  },
+  relatorio() {
+    const s = saidas(doMes()), e = entradas(doMes());
+    const linhaR = (n, v) => `<div class="row"><span>${esc(n)}</span><b>${v}</b></div>`;
+    const por = (chave) => agrupar(s, chave).sort((a, b) => soma(b[1]) - soma(a[1])).map(([n, ts]) => linhaR(n, brl(soma(ts)))).join('') || '<p class="sub">Nada neste mês.</p>';
+    const resultado = Math.round((soma(e) - soma(s)) * 100) / 100;
+    return `<h1>Relatório de ${nomeMes(mes)}</h1><div class="sub">${{ tudo:'Todas as contas', pessoal:'Contas pessoais', mei:'Contas do MEI' }[visao]}</div>
+      <div class="card">${linhaR('Entraram', brl(soma(e)))}${linhaR('Saíram', brl(soma(s)))}${linhaR(resultado < 0 ? 'Faltou' : 'Sobrou', brl(resultado))}</div>
+      <h2>Por tipo</h2><div class="card">${por((t) => GRUPOS[t.grupo]?.[0] ?? 'Outros')}</div>
+      <h2>Por categoria</h2><div class="card">${por((t) => t.categoria ?? 'Não identificado')}</div>
+      <h2>Onde mais saiu</h2><div class="card">${agrupar(s, (t) => t.nome_final).sort((a, b) => soma(b[1]) - soma(a[1])).slice(0, 10).map(([n, ts]) => linhaR(n, brl(soma(ts)))).join('')}</div>
+      <button class="pri" id="pdf">Salvar em PDF</button>`;
+  },
   ajustes() {
     return `<h1>Ajustes</h1><h2>Corte do "Fora da curva"</h2><form id="corte"><input type="number" step="0.01" min="0" name="v" value="${Number(estado.cfg.corte_pix)}"><button class="pri">Salvar</button></form>
       <h2>Contas conectadas</h2>${estado.contas.map((c) => {
@@ -172,6 +227,8 @@ const telas = {
       }).join('') || '<p class="sub">Nenhuma.</p>'}
       <h2>Regras (${estado.regras.length})</h2><button data-regra="">Nova regra</button>
       ${estado.regras.map((r) => `<div class="card row" data-regra="${esc(r.id)}"><span>${esc(r.padrao)}</span><span class="sub">${esc(r.nome_final || '(nome limpo)')}</span></div>`).join('')}
+      <h2>Quais contas são do MEI</h2><form id="fmei">${estado.contas.map((c) => `<label class="check"><input type="checkbox" name="mei" value="${esc(c.id)}" ${mei().has(c.id) ? 'checked' : ''}> ${esc(c.apelido)}</label>`).join('')}<button class="pri">Salvar</button></form>
+      <h2>Dia de vencimento das faturas</h2><form id="ffat">${estado.contas.filter((c) => c.tipo === 'CREDIT').map((c) => `<label>${esc(c.apelido)}<input type="number" min="1" max="31" name="${esc(c.id)}" value="${estado.cfg.dias_fatura?.[c.id] ?? ''}" placeholder="${c.vencimento ? 'pelo banco: ' + dm(c.vencimento) : 'dia do mês'}"></label>`).join('') || '<p class="sub">Nenhum cartão conectado.</p>'}<button class="pri">Salvar</button></form>
       ${DEMO ? '' : '<p><button id="sair">Sair</button></p>'}`;
   },
 };
@@ -179,7 +236,8 @@ const telas = {
 function desenhar() {
   const meses = [...new Set([hojeLocal().slice(0, 7), ...estado.txs.map((t) => t.data.slice(0, 7))])].sort().reverse();
   app.innerHTML = (DEMO ? '<div class="card aviso">Demonstração: dados inventados.</div>' : '') + avisos()
-    + (aba === 'ajustes' ? '' : `<select id="mes" aria-label="Mês">${meses.map((m) => `<option value="${m}" ${m === mes ? 'selected' : ''}>${nomeMes(m)}</option>`).join('')}</select>`)
+    + (['ajustes', 'metas'].includes(aba) || !mei().size ? '' : `<select id="visao" aria-label="Contas">${[['tudo', 'Todas as contas'], ['pessoal', 'Só pessoal'], ['mei', 'Só MEI']].map(([v, n]) => `<option value="${v}" ${v === visao ? 'selected' : ''}>${n}</option>`).join('')}</select>`)
+    + (['ajustes', 'metas', 'assinaturas'].includes(aba) ? '' : `<select id="mes" aria-label="Mês">${meses.map((m) => `<option value="${m}" ${m === mes ? 'selected' : ''}>${nomeMes(m)}</option>`).join('')}</select>`)
     + telas[aba]();
   $('#nav').hidden = false;
   $('#nav').innerHTML = Object.entries(ABAS).map(([k, v]) => `<button data-aba="${k}" class="${k === aba ? 'on' : ''}">${v}</button>`).join('');
@@ -193,6 +251,18 @@ function editarTx(t) {
     <label>Categoria<select name="cat">${opcoes(t.categoria)}</select></label>
     <label class="check"><input type="checkbox" name="sempre" checked> Aplicar sempre que aparecer esse nome</label>
     <button class="pri">Salvar</button> <button type="button" data-fechar>Cancelar</button></form>`;
+  dlg.showModal();
+}
+
+function editarMeta(i) {
+  const m = estado.cfg.metas?.[i];
+  dlg.innerHTML = `<form id="fmeta" data-i="${m ? i : ''}">
+    <label>Nome<input name="nome" required value="${esc(m?.nome)}"></label>
+    <label>Quanto quer juntar<input type="number" step="0.01" min="0.01" name="alvo" required value="${m?.alvo ?? ''}"></label>
+    <label>Já guardado<input type="number" step="0.01" min="0" name="guardado" value="${m?.guardado ?? 0}"></label>
+    <label>Prazo (opcional)<input type="date" name="prazo" value="${esc(m?.prazo)}"></label>
+    <button class="pri">Salvar</button> <button type="button" data-fechar>Cancelar</button>
+    ${m ? `<button type="button" data-apagar-meta="${i}">Apagar</button>` : ''}</form>`;
   dlg.showModal();
 }
 
@@ -215,7 +285,7 @@ async function tentar(fn) {
 }
 
 document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-aba],[data-ir],[data-tx],[data-regra],[data-fechar],[data-apagar],#atualizar,#sair');
+  const el = e.target.closest('[data-aba],[data-ir],[data-tx],[data-regra],[data-fechar],[data-apagar],[data-meta],[data-apagar-meta],[data-das],#atualizar,#pdf,#sair');
   if (!el) return;
   const d = el.dataset;
   if (d.aba) { aba = d.aba; desenhar(); scrollTo(0, 0); }
@@ -223,6 +293,10 @@ document.addEventListener('click', (e) => {
   else if (d.tx) editarTx(estado.txs.find((t) => t.id === d.tx));
   else if (d.regra !== undefined) editarRegra(estado.regras.find((r) => r.id === d.regra));
   else if (d.fechar !== undefined) dlg.close();
+  else if (d.meta !== undefined) editarMeta(d.meta);
+  else if (d.apagarMeta !== undefined) { if (confirm('Apagar esta meta?')) tentar(async () => { await salvarCfg({ metas:estado.cfg.metas.filter((_, i) => i !== Number(d.apagarMeta)) }); dlg.close(); }); }
+  else if (d.das) tentar(() => salvarCfg({ das_pagos:[...(estado.cfg.das_pagos ?? []), d.das] }));
+  else if (el.id === 'pdf') print();
   else if (d.apagar) { if (confirm('Apagar esta regra?')) tentar(async () => {
       if (DEMO) estado.regras = estado.regras.filter((r) => r.id !== d.apagar);
       else ok(await sb.from('rules').delete().eq('id', d.apagar));
@@ -232,7 +306,12 @@ document.addEventListener('click', (e) => {
   else if (el.id === 'sair') sb.auth.signOut().then(() => location.reload());
 });
 
-document.addEventListener('change', (e) => { if (e.target.id === 'mes') { mes = e.target.value; desenhar(); } });
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'mes') mes = e.target.value;
+  else if (e.target.id === 'visao') visao = e.target.value;
+  else return;
+  desenhar();
+});
 
 document.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -250,7 +329,19 @@ document.addEventListener('submit', (e) => {
       }
       return;
     }
-    if (f.id === 'ftx') {
+    if (f.id === 'orc') {
+      await salvarCfg({ orcamentos:Object.fromEntries(CATEGORIAS.map((c, i) => [c, Number(v['c' + i])]).filter(([, n]) => n > 0)) });
+    } else if (f.id === 'fmei') {
+      await salvarCfg({ contas_mei:new FormData(f).getAll('mei') });
+      visao = 'tudo';
+    } else if (f.id === 'ffat') {
+      await salvarCfg({ dias_fatura:Object.fromEntries(Object.entries(v).filter(([, n]) => n).map(([id, n]) => [id, Number(n)])) });
+    } else if (f.id === 'fmeta') {
+      const metas = [...(estado.cfg.metas ?? [])];
+      const nova = { nome:v.nome, alvo:Number(v.alvo), guardado:Number(v.guardado), prazo:v.prazo || null };
+      if (f.dataset.i === '') metas.push(nova); else metas[Number(f.dataset.i)] = nova;
+      await salvarCfg({ metas });
+    } else if (f.id === 'ftx') {
       const t = estado.txs.find((x) => x.id === f.dataset.id);
       const grupo = t.eh_transferencia_propria ? 'interna' : t.valor > 0 ? 'entrada' : v.cat === 'Contas e impostos' ? 'contas' : 'compras';
       const campos = { nome_final:v.nome, categoria:v.cat, grupo };
@@ -286,7 +377,7 @@ function demo() {
   let n = 0;
   const t = (dia, valor, nome, categoria, grupo, account_id = 'a', mesT = m, extra = {}) => ({ id:'t' + ++n, data:`${mesT}-${String(dia).padStart(2, '0')}`, valor, nome_final:nome, descricao_original:nome.toUpperCase(), categoria, grupo, account_id, eh_transferencia_propria:grupo === 'interna', ...extra });
   return {
-    contas:[{ id:'a', item_id:'1', apelido:'Banco A', saldo:2345.67, saldo_em:new Date().toISOString() }, { id:'b', item_id:'2', apelido:'Banco B', saldo:812.4, saldo_em:new Date().toISOString() }],
+    contas:[{ id:'a', item_id:'1', apelido:'Banco A', saldo:2345.67, saldo_em:new Date().toISOString() }, { id:'b', item_id:'2', apelido:'Banco B', saldo:812.4, saldo_em:new Date().toISOString() }, { id:'c', item_id:'3', apelido:'Banco MEI', saldo:1500, saldo_em:new Date().toISOString() }, { id:'k', item_id:'1', apelido:'Banco A cartão', tipo:'CREDIT', saldo:430.2, saldo_em:new Date().toISOString() }],
     txs:[
       t(2, -14.5, 'Padaria Exemplo', 'Padaria', 'compras'), t(5, -22.75, 'Padaria Exemplo', 'Padaria', 'compras'), t(9, -18, 'Padaria Exemplo', 'Padaria', 'compras', 'b'),
       t(3, -186.9, 'Mercado Modelo', 'Mercado', 'compras'), t(11, -92.3, 'Mercado Modelo', 'Mercado', 'compras'), t(7, -55, 'Lanchonete Teste', 'Restaurante, lanche e delivery', 'compras', 'b'),
@@ -295,9 +386,11 @@ function demo() {
       t(1, 3200, 'Cliente Exemplo', 'Não identificado', 'entrada'),
       t(4, -500, 'Transferência', 'Não identificado', 'interna', 'a', m, { par_transferencia_id:'x' }),
       t(6, -610, 'Mercado Modelo', 'Mercado', 'compras', 'a', ant),
+      t(5, -39.9, 'Vídeo Exemplo', 'Não identificado', 'compras', 'k', ant), t(5, -39.9, 'Vídeo Exemplo', 'Não identificado', 'compras', 'k'),
+      t(9, 900, 'Cliente do MEI', 'Não identificado', 'entrada', 'c'), t(12, -120, 'Fornecedor Exemplo', 'Não identificado', 'compras', 'c'),
     ],
     regras:[{ id:'r1', padrao:'PADARIA EXEMPLO', nome_final:'Padaria Exemplo', categoria:'Padaria' }],
-    log:[], cfg:{ corte_pix:100 },
+    log:[], cfg:{ corte_pix:100, orcamentos:{ Mercado:300, Padaria:100 }, metas:[{ nome:'Reserva', alvo:5000, guardado:1200, prazo:`${Number(m.slice(0, 4)) + 1}-12-31` }], dias_fatura:{ k:Number(hojeLocal().slice(8)) } },
   };
 }
 
