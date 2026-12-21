@@ -83,7 +83,8 @@ async function carregar() {
     sb.from('sync_log').select('*').order('quando', { ascending:false }).limit(30).then(ok),
     sb.from('settings').select('*').maybeSingle().then(ok),
   ]);
-  estado = { txs: txs.map((t) => ({ ...t, valor:Number(t.valor) })), contas, regras, log, cfg: cfg ?? { corte_pix:100 } };
+  const hoje = hojeLocal();
+  estado = { txs: txs.filter((t) => t.data <= hoje).map((t) => ({ ...t, valor:Number(t.valor) })), contas, regras, log, cfg: cfg ?? { corte_pix:100 } };
 }
 
 async function funcao(acao) {
@@ -110,7 +111,7 @@ function lembretes() {
   if (mei().size && !das.pago && das.dias <= 10) l.push(`DAS do MEI ${quando(das.dias)} (${dm(das.vence)}). <button data-das="${das.mes}">Já paguei</button>`);
   for (const c of estado.contas.filter((c) => c.tipo === 'CREDIT' && c.saldo > 0)) {
     const f = proximaFatura(c, estado.cfg.dias_fatura?.[c.id], hoje);
-    if (f && f.dias <= 7) l.push(`Fatura ${esc(c.apelido)} ${quando(f.dias)} (${dm(f.vence)}): ${brl(c.saldo)} em aberto.`);
+    if (f && f.dias <= 7) l.push(`Fatura ${esc(nomeConta(c))} ${quando(f.dias)} (${dm(f.vence)}): ${brl(c.saldo)} em aberto.`);
   }
   for (const o of orcamentos(visiveis(), hoje.slice(0, 7), estado.cfg.orcamentos)) if (o.status !== 'ok')
     l.push(`${esc(o.categoria)}: ${o.status === 'estourou' ? 'orçamento estourado' : 'orçamento quase no limite'} (${brl(o.usado)} de ${brl(o.limite)}).`);
@@ -118,7 +119,13 @@ function lembretes() {
 }
 const saidas = (l) => l.filter((t) => t.valor < 0 && !t.eh_transferencia_propria);
 const entradas = (l) => l.filter((t) => t.valor > 0 && !t.eh_transferencia_propria);
-const conta = (id) => estado.contas.find((c) => c.id === id)?.apelido ?? '';
+function nomeConta(c) {
+  const iguais = estado.contas.filter((x) => x.apelido === c.apelido);
+  if (iguais.length < 2) return c.apelido;
+  const fim = String(c.numero ?? '').replace(/\D/g, '').slice(-4);
+  return `${c.apelido} · ${fim ? 'final ' + fim : 'conta ' + (iguais.indexOf(c) + 1)}`;
+}
+const conta = (id) => { const c = estado.contas.find((x) => x.id === id); return c ? nomeConta(c) : ''; };
 
 function agrupar(l, chave) {
   const m = new Map();
@@ -168,7 +175,7 @@ const telas = {
       const v = soma(s.filter((t) => t.grupo === g));
       return barra(nome, brl(v), total ? v / total * 100 : 0, cor, `data-aba="${g}"`);
     }).join('');
-    const saldos = estado.contas.filter((c) => daVisao(c.id)).map((c) => `<div class="row"><span>${esc(c.apelido)}${c.tipo === 'CREDIT' ? ' <span class="sub">fatura aberta</span>' : ''}</span><b>${c.saldo < 0 ? '−' : ''}${brl(c.saldo ?? 0)}</b></div>`).join('') || '<p class="sub">Nenhuma conta conectada ainda.</p>';
+    const saldos = estado.contas.filter((c) => daVisao(c.id)).map((c) => `<div class="row"><span>${esc(nomeConta(c))}${c.tipo === 'CREDIT' ? ' <span class="sub">fatura aberta</span>' : ''}</span><b>${c.saldo < 0 ? '−' : ''}${brl(c.saldo ?? 0)}</b></div>`).join('') || '<p class="sub">Nenhuma conta conectada ainda.</p>';
     const ultima = estado.contas.map((c) => c.saldo_em).filter(Boolean).sort().pop();
     const internas = doMes().filter((t) => t.eh_transferencia_propria && (t.valor < 0 || !t.par_transferencia_id));
     return `<h1>Saíram ${brl(total)} em ${nomeMes(mes).split(' ')[0]}</h1><div class="sub">Entraram ${brl(soma(entradas(doMes())))}</div>${comparacao()}${lembretes()}
@@ -223,12 +230,12 @@ const telas = {
     return `<h1>Ajustes</h1><h2>Corte do "Fora da curva"</h2><form id="corte"><input type="number" step="0.01" min="0" name="v" value="${Number(estado.cfg.corte_pix)}"><button class="pri">Salvar</button></form>
       <h2>Contas conectadas</h2>${estado.contas.map((c) => {
         const l = estado.log.find((x) => x.item_id === c.item_id);
-        return `<div class="card"><b>${esc(c.apelido)}</b><div class="sub">${l ? `${new Date(l.quando).toLocaleString('pt-BR')} · ${esc(l.status)} · ${l.novas} novas` : 'sem sincronização'}</div></div>`;
+        return `<div class="card"><b>${esc(nomeConta(c))}</b><div class="sub">${l ? `${new Date(l.quando).toLocaleString('pt-BR')} · ${esc(l.status)} · ${l.novas} novas` : 'sem sincronização'}</div></div>`;
       }).join('') || '<p class="sub">Nenhuma.</p>'}
       <h2>Regras (${estado.regras.length})</h2><button data-regra="">Nova regra</button>
       ${estado.regras.map((r) => `<div class="card row" data-regra="${esc(r.id)}"><span>${esc(r.padrao)}</span><span class="sub">${esc(r.nome_final || '(nome limpo)')}</span></div>`).join('')}
-      <h2>Quais contas são do MEI</h2><form id="fmei">${estado.contas.map((c) => `<label class="check"><input type="checkbox" name="mei" value="${esc(c.id)}" ${mei().has(c.id) ? 'checked' : ''}> ${esc(c.apelido)}</label>`).join('')}<button class="pri">Salvar</button></form>
-      <h2>Dia de vencimento das faturas</h2><form id="ffat">${estado.contas.filter((c) => c.tipo === 'CREDIT').map((c) => `<label>${esc(c.apelido)}<input type="number" min="1" max="31" name="${esc(c.id)}" value="${estado.cfg.dias_fatura?.[c.id] ?? ''}" placeholder="${c.vencimento ? 'pelo banco: ' + dm(c.vencimento) : 'dia do mês'}"></label>`).join('') || '<p class="sub">Nenhum cartão conectado.</p>'}<button class="pri">Salvar</button></form>
+      <h2>Quais contas são do MEI</h2><form id="fmei">${estado.contas.map((c) => `<label class="check"><input type="checkbox" name="mei" value="${esc(c.id)}" ${mei().has(c.id) ? 'checked' : ''}> ${esc(nomeConta(c))}</label>`).join('')}<button class="pri">Salvar</button></form>
+      <h2>Dia de vencimento das faturas</h2><form id="ffat">${estado.contas.filter((c) => c.tipo === 'CREDIT').map((c) => `<label>${esc(nomeConta(c))}<input type="number" min="1" max="31" name="${esc(c.id)}" value="${estado.cfg.dias_fatura?.[c.id] ?? ''}" placeholder="${c.vencimento ? 'pelo banco: ' + dm(c.vencimento) : 'dia do mês'}"></label>`).join('') || '<p class="sub">Nenhum cartão conectado.</p>'}<button class="pri">Salvar</button></form>
       ${DEMO ? '' : '<p><button id="sair">Sair</button></p>'}`;
   },
 };
@@ -377,7 +384,7 @@ function demo() {
   let n = 0;
   const t = (dia, valor, nome, categoria, grupo, account_id = 'a', mesT = m, extra = {}) => ({ id:'t' + ++n, data:`${mesT}-${String(dia).padStart(2, '0')}`, valor, nome_final:nome, descricao_original:nome.toUpperCase(), categoria, grupo, account_id, eh_transferencia_propria:grupo === 'interna', ...extra });
   return {
-    contas:[{ id:'a', item_id:'1', apelido:'Banco A', saldo:2345.67, saldo_em:new Date().toISOString() }, { id:'b', item_id:'2', apelido:'Banco B', saldo:812.4, saldo_em:new Date().toISOString() }, { id:'c', item_id:'3', apelido:'Banco MEI', saldo:1500, saldo_em:new Date().toISOString() }, { id:'k', item_id:'1', apelido:'Banco A cartão', tipo:'CREDIT', saldo:430.2, saldo_em:new Date().toISOString() }],
+    contas:[{ id:'d', item_id:'1', apelido:'Banco A', numero:'0098-7', saldo:15, saldo_em:new Date().toISOString() }, { id:'a', item_id:'1', apelido:'Banco A', numero:'1234-5', saldo:2345.67, saldo_em:new Date().toISOString() }, { id:'b', item_id:'2', apelido:'Banco B', saldo:812.4, saldo_em:new Date().toISOString() }, { id:'c', item_id:'3', apelido:'Banco MEI', saldo:1500, saldo_em:new Date().toISOString() }, { id:'k', item_id:'1', apelido:'Banco A cartão', tipo:'CREDIT', saldo:430.2, saldo_em:new Date().toISOString() }],
     txs:[
       t(2, -14.5, 'Padaria Exemplo', 'Padaria', 'compras'), t(5, -22.75, 'Padaria Exemplo', 'Padaria', 'compras'), t(9, -18, 'Padaria Exemplo', 'Padaria', 'compras', 'b'),
       t(3, -186.9, 'Mercado Modelo', 'Mercado', 'compras'), t(11, -92.3, 'Mercado Modelo', 'Mercado', 'compras'), t(7, -55, 'Lanchonete Teste', 'Restaurante, lanche e delivery', 'compras', 'b'),
