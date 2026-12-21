@@ -27,6 +27,10 @@ button{cursor:pointer}button.pri{background:#3b82f6;border-color:#3b82f6;color:#
 .barra{display:block;width:100%;text-align:left;margin:8px 0;background:#191e26;border:0;padding:12px}
 .trilho{height:8px;background:#0f1217;border-radius:6px;margin-top:8px;overflow:hidden}
 .trilho i{display:block;height:100%;border-radius:6px;background:var(--c,#74b8f5)}
+.graf{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.graf svg{display:block}
+.rosca{width:150px;height:150px;flex:0 0 auto}.rosca circle{cursor:pointer;transition:opacity .15s}.rosca circle:hover{opacity:.8}
+.leg{flex:1 1 140px;font-size:14px}.leg .row{padding:3px 0}.leg i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px;background:var(--c)}
+.meses{width:100%;height:auto}.meses text{fill:#9aa3ae;font:11px Literata,Georgia,serif}
 .selo{font-size:11px;border:1px solid #586171;color:#9aa3ae;border-radius:6px;padding:0 5px;margin-left:6px}
 .aviso{border:1px solid #ffb454;color:#ffb454}
 nav{position:fixed;left:0;right:0;bottom:0;background:#141920;border-top:1px solid #2a313c;display:flex;overflow-x:auto;padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
@@ -180,6 +184,35 @@ const tela = (g) => {
   return `<h1>${GRUPOS[g][0]}</h1><div class="sub">${brl(soma(l))}</div>${cartoes(l)}`;
 };
 
+function rosca(s, total) {
+  if (!total) return '';
+  const R = 44, C = 2 * Math.PI * R;
+  const fat = Object.entries(GRUPOS).map(([g, [nome, cor]]) => ({ g, nome, cor, v: soma(s.filter((t) => t.grupo === g)) })).filter((f) => f.v > 0);
+  let acc = 0;
+  const arcos = fat.map((f) => {
+    const len = f.v / total * C, vis = fat.length > 1 ? Math.max(len - 2, 0.5) : len;
+    const o = `<circle data-aba="${f.g}" r="${R}" cx="60" cy="60" fill="none" stroke="${f.cor}" stroke-width="18" stroke-dasharray="${vis} ${C - vis}" stroke-dashoffset="${-acc}" transform="rotate(-90 60 60)"><title>${esc(f.nome)}: ${brl(f.v)}</title></circle>`;
+    acc += len; return o;
+  }).join('');
+  const leg = fat.map((f) => `<div class="row" data-aba="${f.g}" style="cursor:pointer"><span><i style="--c:${f.cor}"></i>${esc(f.nome)}</span><b>${Math.round(f.v / total * 100)}%</b></div>`).join('');
+  return `<div class="card graf"><svg class="rosca" viewBox="0 0 120 120" role="img" aria-label="Para onde foi o dinheiro do mês">${arcos}<text x="60" y="56" text-anchor="middle" fill="#9aa3ae" font-size="9">saíram</text><text x="60" y="71" text-anchor="middle" fill="#e8eaed" font-size="12" font-weight="700">${brl(total)}</text></svg><div class="leg">${leg}</div></div>`;
+}
+
+function barrasMeses() {
+  const lista = [];
+  for (let i = 5; i >= 0; i--) { const d = new Date(mes + '-15T12:00:00'); d.setMonth(d.getMonth() - i); lista.push(d.toLocaleDateString('en-CA').slice(0, 7)); }
+  const dados = lista.map((m) => { const l = visiveis().filter((t) => t.data.startsWith(m)); return { m, ent: soma(entradas(l)), sai: soma(saidas(l)) }; });
+  const max = Math.max(...dados.map((d) => Math.max(d.ent, d.sai)), 1);
+  if (dados.filter((d) => d.ent || d.sai).length < 2) return '';
+  const H = 90, w = 300 / dados.length;
+  const barras = dados.map((d, i) => {
+    const x = i * w, hE = d.ent / max * H, hS = d.sai / max * H, bw = w * 0.32;
+    const rot = new Date(d.m + '-15T12:00:00').toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '');
+    return `<g><rect x="${x + w * 0.14}" y="${H - hE}" width="${bw}" height="${hE}" rx="2" fill="#7bd88f"><title>${nomeMes(d.m)}: entraram ${brl(d.ent)}</title></rect><rect x="${x + w * 0.14 + bw + 2}" y="${H - hS}" width="${bw}" height="${hS}" rx="2" fill="#ff9e64"><title>${nomeMes(d.m)}: saíram ${brl(d.sai)}</title></rect><text x="${x + w / 2}" y="${H + 14}" text-anchor="middle"${d.m === mes ? ' style="fill:#e8eaed;font-weight:700"' : ''}>${esc(rot)}</text></g>`;
+  }).join('');
+  return `<div class="card"><div class="row"><b>Últimos 6 meses</b><span class="sub"><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#7bd88f"></i> entrou &nbsp;<i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#ff9e64"></i> saiu</span></div><svg class="meses" viewBox="0 0 300 ${H + 20}" role="img" aria-label="Entradas e saídas dos últimos 6 meses">${barras}</svg></div>`;
+}
+
 const telas = {
   inicio() {
     const s = saidas(doMes()), total = soma(s);
@@ -190,7 +223,7 @@ const telas = {
     const saldos = estado.contas.filter((c) => daVisao(c.id)).map((c) => `<div class="row"><span>${esc(nomeConta(c))}${c.tipo === 'CREDIT' ? ' <span class="sub">fatura aberta</span>' : ''}</span><b>${c.saldo < 0 ? '−' : ''}${brl(c.saldo ?? 0)}</b></div>`).join('') || '<p class="sub">Nenhuma conta conectada ainda.</p>';
     const ultima = estado.contas.map((c) => c.saldo_em).filter(Boolean).sort().pop();
     const internas = doMes().filter((t) => t.eh_transferencia_propria && (t.valor < 0 || !t.par_transferencia_id));
-    return `<h1>Saíram ${brl(total)} em ${nomeMes(mes).split(' ')[0]}</h1><div class="sub">Entraram ${brl(soma(entradas(doMes())))}</div>${comparacao()}${lembretes()}
+    return `<h1>Saíram ${brl(total)} em ${nomeMes(mes).split(' ')[0]}</h1><div class="sub">Entraram ${brl(soma(entradas(doMes())))}</div>${comparacao()}${lembretes()}${rosca(s, total)}${barrasMeses()}
       <div class="card">${saldos}${ultima ? `<div class="sub">Atualizado em ${new Date(ultima).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short' })}</div>` : ''}</div>
       <button class="pri" id="atualizar">Atualizar agora</button>${grupos}
       ${internas.length ? `<h2>Entre minhas contas</h2><div class="card">${internas.map(linha).join('')}</div>` : ''}`;
