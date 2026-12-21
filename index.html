@@ -76,15 +76,18 @@ async function todas(tabela) {
   }
 }
 
+// Conta sem saldo e sem nenhuma movimentação (ex.: conta extra que o banco envia) não aparece.
+const comMovimento = (contas, txs) => contas.filter((c) => c.tipo === 'CREDIT' || Number(c.saldo) !== 0 || txs.some((t) => t.account_id === c.id));
+
 async function carregar() {
-  if (DEMO) { if (!estado.txs.length) estado = demo(); return; }
+  if (DEMO) { if (!estado.txs.length) { estado = demo(); estado.contas = comMovimento(estado.contas, estado.txs); } return; }
   const [txs, contas, regras, log, cfg] = await Promise.all([
     todas('transactions'), todas('accounts'), todas('rules'),
     sb.from('sync_log').select('*').order('quando', { ascending:false }).limit(30).then(ok),
     sb.from('settings').select('*').maybeSingle().then(ok),
   ]);
   const hoje = hojeLocal();
-  estado = { txs: txs.filter((t) => t.data <= hoje).map((t) => ({ ...t, valor:Number(t.valor) })), contas, regras, log, cfg: cfg ?? { corte_pix:100 } };
+  estado = { txs: txs.filter((t) => t.data <= hoje).map((t) => ({ ...t, valor:Number(t.valor) })), contas:comMovimento(contas, txs), regras, log, cfg: cfg ?? { corte_pix:100 } };
 }
 
 async function funcao(acao) {
@@ -384,7 +387,7 @@ function demo() {
   let n = 0;
   const t = (dia, valor, nome, categoria, grupo, account_id = 'a', mesT = m, extra = {}) => ({ id:'t' + ++n, data:`${mesT}-${String(dia).padStart(2, '0')}`, valor, nome_final:nome, descricao_original:nome.toUpperCase(), categoria, grupo, account_id, eh_transferencia_propria:grupo === 'interna', ...extra });
   return {
-    contas:[{ id:'d', item_id:'1', apelido:'Banco A', numero:'0098-7', saldo:15, saldo_em:new Date().toISOString() }, { id:'a', item_id:'1', apelido:'Banco A', numero:'1234-5', saldo:2345.67, saldo_em:new Date().toISOString() }, { id:'b', item_id:'2', apelido:'Banco B', saldo:812.4, saldo_em:new Date().toISOString() }, { id:'c', item_id:'3', apelido:'Banco MEI', saldo:1500, saldo_em:new Date().toISOString() }, { id:'k', item_id:'1', apelido:'Banco A cartão', tipo:'CREDIT', saldo:430.2, saldo_em:new Date().toISOString() }],
+    contas:[{ id:'d', item_id:'1', apelido:'Banco A', numero:'0098-7', saldo:15, saldo_em:new Date().toISOString() }, { id:'e', item_id:'1', apelido:'Banco Vazio', numero:'5555-0', saldo:0, saldo_em:new Date().toISOString() }, { id:'a', item_id:'1', apelido:'Banco A', numero:'1234-5', saldo:2345.67, saldo_em:new Date().toISOString() }, { id:'b', item_id:'2', apelido:'Banco B', saldo:812.4, saldo_em:new Date().toISOString() }, { id:'c', item_id:'3', apelido:'Banco MEI', saldo:1500, saldo_em:new Date().toISOString() }, { id:'k', item_id:'1', apelido:'Banco A cartão', tipo:'CREDIT', saldo:430.2, saldo_em:new Date().toISOString() }],
     txs:[
       t(2, -14.5, 'Padaria Exemplo', 'Padaria', 'compras'), t(5, -22.75, 'Padaria Exemplo', 'Padaria', 'compras'), t(9, -18, 'Padaria Exemplo', 'Padaria', 'compras', 'b'),
       t(3, -186.9, 'Mercado Modelo', 'Mercado', 'compras'), t(11, -92.3, 'Mercado Modelo', 'Mercado', 'compras'), t(7, -55, 'Lanchonete Teste', 'Restaurante, lanche e delivery', 'compras', 'b'),
