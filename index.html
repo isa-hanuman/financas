@@ -77,7 +77,16 @@ async function todas(tabela) {
 }
 
 // Conta sem saldo e sem nenhuma movimentação (ex.: conta extra que o banco envia) não aparece.
-const comMovimento = (contas, txs) => contas.filter((c) => c.tipo === 'CREDIT' || Number(c.saldo) !== 0 || txs.some((t) => t.account_id === c.id));
+const comMovimento = (contas, txs) => {
+  const mov = (c) => txs.filter((t) => t.account_id === c.id).length;
+  return contas.filter((c) => {
+    if (c.tipo === 'CREDIT' || Number(c.saldo) !== 0) return true;
+    if (!mov(c)) return false;
+    // duas contas de mesmo nome e mesmo número: fica só a que tem mais movimentação (a outra tem saldo zero)
+    const gemeas = contas.filter((x) => x !== c && x.apelido === c.apelido && x.numero === c.numero && x.tipo !== 'CREDIT');
+    return !gemeas.some((x) => mov(x) > mov(c));
+  });
+};
 
 async function carregar() {
   if (DEMO) { if (!estado.txs.length) { estado = demo(); estado.contas = comMovimento(estado.contas, estado.txs); } return; }
@@ -387,7 +396,7 @@ function demo() {
   let n = 0;
   const t = (dia, valor, nome, categoria, grupo, account_id = 'a', mesT = m, extra = {}) => ({ id:'t' + ++n, data:`${mesT}-${String(dia).padStart(2, '0')}`, valor, nome_final:nome, descricao_original:nome.toUpperCase(), categoria, grupo, account_id, eh_transferencia_propria:grupo === 'interna', ...extra });
   return {
-    contas:[{ id:'d', item_id:'1', apelido:'Banco A', numero:'0098-7', saldo:15, saldo_em:new Date().toISOString() }, { id:'e', item_id:'1', apelido:'Banco Vazio', numero:'5555-0', saldo:0, saldo_em:new Date().toISOString() }, { id:'a', item_id:'1', apelido:'Banco A', numero:'1234-5', saldo:2345.67, saldo_em:new Date().toISOString() }, { id:'b', item_id:'2', apelido:'Banco B', saldo:812.4, saldo_em:new Date().toISOString() }, { id:'c', item_id:'3', apelido:'Banco MEI', saldo:1500, saldo_em:new Date().toISOString() }, { id:'k', item_id:'1', apelido:'Banco A cartão', tipo:'CREDIT', saldo:430.2, saldo_em:new Date().toISOString() }],
+    contas:[{ id:'d', item_id:'1', apelido:'Banco A', numero:'0098-7', saldo:15, saldo_em:new Date().toISOString() }, { id:'e', item_id:'1', apelido:'Banco Vazio', numero:'5555-0', saldo:0, saldo_em:new Date().toISOString() }, { id:'f', item_id:'1', apelido:'Banco Gemeo', numero:'7777-1', saldo:0, saldo_em:new Date().toISOString() }, { id:'g', item_id:'1', apelido:'Banco Gemeo', numero:'7777-1', saldo:0, saldo_em:new Date().toISOString() }, { id:'a', item_id:'1', apelido:'Banco A', numero:'1234-5', saldo:2345.67, saldo_em:new Date().toISOString() }, { id:'b', item_id:'2', apelido:'Banco B', saldo:812.4, saldo_em:new Date().toISOString() }, { id:'c', item_id:'3', apelido:'Banco MEI', saldo:1500, saldo_em:new Date().toISOString() }, { id:'k', item_id:'1', apelido:'Banco A cartão', tipo:'CREDIT', saldo:430.2, saldo_em:new Date().toISOString() }],
     txs:[
       t(2, -14.5, 'Padaria Exemplo', 'Padaria', 'compras'), t(5, -22.75, 'Padaria Exemplo', 'Padaria', 'compras'), t(9, -18, 'Padaria Exemplo', 'Padaria', 'compras', 'b'),
       t(3, -186.9, 'Mercado Modelo', 'Mercado', 'compras'), t(11, -92.3, 'Mercado Modelo', 'Mercado', 'compras'), t(7, -55, 'Lanchonete Teste', 'Restaurante, lanche e delivery', 'compras', 'b'),
@@ -397,7 +406,7 @@ function demo() {
       t(4, -500, 'Transferência', 'Não identificado', 'interna', 'a', m, { par_transferencia_id:'x' }),
       t(6, -610, 'Mercado Modelo', 'Mercado', 'compras', 'a', ant),
       t(5, -39.9, 'Vídeo Exemplo', 'Não identificado', 'compras', 'k', ant), t(5, -39.9, 'Vídeo Exemplo', 'Não identificado', 'compras', 'k'),
-      t(9, 900, 'Cliente do MEI', 'Não identificado', 'entrada', 'c'), t(12, -120, 'Fornecedor Exemplo', 'Não identificado', 'compras', 'c'),
+      t(9, 900, 'Cliente do MEI', 'Não identificado', 'entrada', 'c'), t(12, -120, 'Fornecedor Exemplo', 'Não identificado', 'compras', 'c'), t(13, -10, 'Teste Gemea', 'Não identificado', 'compras', 'f'), t(14, -11, 'Teste Gemea', 'Não identificado', 'compras', 'f'), t(15, -12, 'Teste Gemea', 'Não identificado', 'compras', 'g'),
     ],
     regras:[{ id:'r1', padrao:'PADARIA EXEMPLO', nome_final:'Padaria Exemplo', categoria:'Padaria' }],
     log:[], cfg:{ corte_pix:100, orcamentos:{ Mercado:300, Padaria:100 }, metas:[{ nome:'Reserva', alvo:5000, guardado:1200, prazo:`${Number(m.slice(0, 4)) + 1}-12-31` }], dias_fatura:{ k:Number(hojeLocal().slice(8)) } },
