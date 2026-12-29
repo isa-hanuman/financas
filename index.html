@@ -270,7 +270,10 @@ const tela = (g) => {
 const DIVISOES = { grupo:'Por tipo', categoria:'Por categoria', banco:'Por banco' };
 let divisao = 'grupo', selecao = null;
 let filtro = 'Todas', periodo = 'mes', qualSaldo = 'tudo', gasto = 'meus', filtroTag = '';
-const TIPOS_GASTO = { meus:'Meus gastos', compras:'Compras', contas:'Contas', fora_curva:'Fora da curva', pix_pequeno:'Pix', outros:'Não são meus', deve:'Comprei pra alguém' };
+const TIPOS_GASTO = { meus:'Meus gastos', compras:'Compras', contas:'Contas', fora_curva:'Fora da curva', pix_pequeno:'Pix', nao_meus:'Gastos que não são meus', outros:'Entra e sai', deve:'Comprei pra alguém', todos:'Meus e não meus' };
+// Primeira escolha da tela Gastos; cada uma tem os seus tipos (o primeiro mostra tudo).
+const DONOS = { meus:['Meus', ['meus', 'compras', 'contas', 'fora_curva', 'pix_pequeno']], nao_meus:['Não meus', ['nao_meus', 'outros', 'deve']], todos:['Todos', ['todos']] };
+const donoDe = (g) => Object.keys(DONOS).find((k) => DONOS[k][1].includes(g));
 const prefixo = () => ({ mes, ano:mes.slice(0, 4), tudo:'' }[periodo]);
 const textoPeriodo = () => ({ mes:nomeMes(mes), ano:'em ' + mes.slice(0, 4), tudo:'em todo o histórico' }[periodo]);
 const trocaPeriodo = () => `<div class="troca" style="margin-top:10px">${[['mes', 'Mês'], ['ano', 'Ano'], ['tudo', 'Tudo']].map(([k, n]) => `<button data-periodo="${k}" aria-pressed="${k === periodo}">${n}</button>`).join('')}</div>`;
@@ -283,6 +286,8 @@ function gastosDoTipo() {
   const base = visiveis().filter((t) => t.valor < 0 && t.data.startsWith(prefixo()));
   if (gasto === 'outros') return base.filter((t) => ehRepasse(t) && !ehDivida(t));
   if (gasto === 'deve') return base.filter(ehDivida);
+  if (gasto === 'nao_meus') return base.filter(ehRepasse);
+  if (gasto === 'todos') return base.filter((t) => ehRepasse(t) || !t.eh_transferencia_propria);
   return saidas(base).filter((t) => gasto === 'meus' || t.grupo === gasto);
 }
 const gastosFiltrados = () => gastosDoTipo().filter((t) => !filtroTag || tagsDe(t).includes(filtroTag));
@@ -370,11 +375,13 @@ const telas = {
     const cats = agrupar(l, (t) => t.categoria ?? NAO).sort((a, b) => (a[0] === NAO) - (b[0] === NAO) || soma(b[1]) - soma(a[1]));
     const max = Math.max(1, ...cats.map(([, ts]) => soma(ts)));
     return `<h1>Gastos</h1><div class="sub">${brl(soma(l))}</div>
-      <div class="sub">${TIPOS_GASTO[gasto]}${filtroTag ? ` com #${esc(filtroTag)}` : ''}, ${textoPeriodo()}</div>${trocaPeriodo()}${chips('gasto', Object.entries(TIPOS_GASTO), gasto)}
+      <div class="sub">${TIPOS_GASTO[gasto]}${filtroTag ? ` com #${esc(filtroTag)}` : ''}, ${textoPeriodo()}</div>${gasto === 'todos' ? `<div class="sub">Meus ${brl(soma(l.filter((t) => !ehRepasse(t))))} · Não meus ${brl(soma(l.filter(ehRepasse)))}</div>` : ''}
+      <div class="troca" style="margin-top:10px">${Object.entries(DONOS).map(([k, [n]]) => `<button data-gasto="${k}" aria-pressed="${k === donoDe(gasto)}">${n}</button>`).join('')}</div>${trocaPeriodo()}
+      ${DONOS[donoDe(gasto)][1].length > 1 ? chips('gasto', DONOS[donoDe(gasto)][1].map((k, i) => [k, i ? TIPOS_GASTO[k] : 'Tudo']), gasto) : ''}
       ${tags.length ? `<div class="sub" style="margin-top:12px">Tags</div>${chips('ftag', tags.map((x) => [esc(x), '#' + esc(x)]), esc(filtroTag))}` : ''}
-      ${selecao ? '' : mesAMes(l)}${selecao ? cartoes(l, periodo !== 'mes') : ''}<h2${selecao ? ' hidden' : ''}>${{ outros:'De quem é', deve:'Para quem' }[gasto] ?? 'Por categoria'}</h2>`
-      + (selecao ? '' : cats.map(([c, ts], n) => barra(rotulo(c), `${ts.length}× · ${brl(soma(ts))}`, soma(ts) / max * 100, CORES[n % CORES.length], `data-cat="${esc(c)}" data-so="filtro"`)).join('')
-      || `<p class="sub">${{ outros:'Nada aqui. Abra um gasto e toque em "Não é meu".', deve:'Nada aqui. Abra um gasto e toque em "Comprei pra alguém".' }[gasto] ?? 'Nada aqui neste período.'}</p>`);
+      ${selecao ? '' : mesAMes(l)}${selecao ? cartoes(l, periodo !== 'mes') : ''}<h2${selecao ? ' hidden' : ''}>${{ outros:'De quem é', deve:'Para quem', nao_meus:'De quem é' }[gasto] ?? 'Por categoria'}</h2>`
+      + (selecao ? '' : cats.map(([c, ts], n) => barra(rotulo(c) + (deve(c) && gasto !== 'deve' ? ' (me pagando)' : ''), `${ts.length}× · ${brl(soma(ts))}`, soma(ts) / max * 100, CORES[n % CORES.length], `data-cat="${esc(c)}" data-so="filtro"`)).join('')
+      || `<p class="sub">${{ outros:'Nada aqui. Abra um gasto e toque em "Não é meu".', deve:'Nada aqui. Abra um gasto e toque em "Comprei pra alguém".', nao_meus:'Nada aqui. Abra um gasto e toque em "Não é meu" ou "Comprei pra alguém".' }[gasto] ?? 'Nada aqui neste período.'}</p>`);
   },
   categoria() {
     if (cat.startsWith('#')) {
