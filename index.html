@@ -78,6 +78,8 @@ const ICONES = { inicio:'M4 11l8-7 8 7v9h-5v-6H9v6H4z', compras:'M6 8h12l1 12H5z
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"${n === 'mais' ? ' style="stroke-width:3"' : ''}><path d="${ICONES[n]}"/></svg>`;
 
 const NAO = 'Não identificado', RENDAS = ['Salário', 'Outlier', 'Outra renda'];
+// Dinheiro que ficou com você, mas não é renda e ninguém espera de volta.
+const EMPRESTADO = 'Pix “emprestado”', TIPOS_ENTRADA = [...RENDAS, EMPRESTADO];
 const dosOutros = (c) => ehRepasse({ categoria:c }), deve = (c) => ehDivida({ categoria:c });
 const nomeRepasse = (c) => c.replace(/^(Repasse|Me deve):?\s*/, '') || 'Geral';
 const rotulo = (c) => dosOutros(c) ? nomeRepasse(c) : c;
@@ -145,7 +147,7 @@ const comMovimento = (contas, txs) => {
 
 // Regra de renda vale só para o que entra: um Pix enviado para a mesma pessoa continua sendo gasto comum.
 function arrumar(t, corte) {
-  if (t.valor > 0 || !RENDAS.includes(t.categoria)) return t;
+  if (t.valor > 0 || !TIPOS_ENTRADA.includes(t.categoria)) return t;
   const pix = /PIX/i.test(`${t.descricao_original} ${t.tipo_pagamento ?? ''}`) && t.grupo === 'compras';
   return { ...t, categoria:NAO, grupo: pix ? (Math.abs(t.valor) < corte ? 'pix_pequeno' : 'fora_curva') : t.grupo };
 }
@@ -156,7 +158,7 @@ const tagsDe = (t) => [...new Set([...(t.tags ?? []), ...(regraDe(t)?.tags ?? []
 const todasTags = () => [...new Set([...estado.txs.flatMap((t) => t.tags ?? []), ...estado.regras.flatMap((x) => x.tags ?? [])])].sort((a, b) => a.localeCompare(b));
 const usadas = () => new Set([...estado.txs, ...estado.regras].map((x) => x.categoria).filter(Boolean));
 const categorias = () => {
-  const extras = [...usadas()].filter((c) => !CATEGORIAS.includes(c) && !RENDAS.includes(c) && !dosOutros(c)).sort((a, b) => a.localeCompare(b));
+  const extras = [...usadas()].filter((c) => !CATEGORIAS.includes(c) && !TIPOS_ENTRADA.includes(c) && !dosOutros(c)).sort((a, b) => a.localeCompare(b));
   return [...CATEGORIAS.filter((c) => c !== NAO), ...extras, NAO];
 };
 const listaRepasses = () => [...usadas()].filter((c) => dosOutros(c) && !deve(c)).sort();
@@ -204,8 +206,9 @@ function lembretes() {
   return l.map((x) => `<div class="card aviso">${x}</div>`).join('');
 }
 const saidas = (l) => l.filter((t) => t.valor < 0 && !t.eh_transferencia_propria && !ehRepasse(t));
-const entradas = (l) => l.filter((t) => t.valor > 0 && !t.eh_transferencia_propria && !ehRepasse(t));
-const renda = (t) => RENDAS.includes(t.categoria) ? t.categoria : 'Falta classificar';
+const entradas = (l) => l.filter((t) => t.valor > 0 && !t.eh_transferencia_propria && !ehRepasse(t) && t.categoria !== EMPRESTADO);
+const emprestados = (l) => l.filter((t) => t.valor > 0 && !t.eh_transferencia_propria && t.categoria === EMPRESTADO);
+const renda = (t) => TIPOS_ENTRADA.includes(t.categoria) ? t.categoria : 'Falta classificar';
 function nomeConta(c) {
   const iguais = estado.contas.filter((x) => x.apelido === c.apelido);
   if (iguais.length < 2) return c.apelido;
@@ -347,7 +350,7 @@ const telas = {
     const saldos = estado.contas.filter((c) => daVisao(c.id)).map((c) => `<div class="row"><span>${esc(nomeConta(c))}${c.tipo === 'CREDIT' ? ' <span class="sub">fatura aberta</span>' : ''}</span><b>${c.saldo < 0 ? '−' : ''}${brl(c.saldo ?? 0)}</b></div>`).join('') || '<p class="sub">Nenhuma conta conectada ainda.</p>';
     const ultima = estado.contas.map((c) => c.saldo_em).filter(Boolean).sort().pop();
     const internas = doMes().filter((t) => t.eh_transferencia_propria && (t.valor < 0 || !t.par_transferencia_id));
-    return `<h1>Saíram ${brl(total)} em ${nomeMes(mes).split(' ')[0]}</h1><div class="sub">Entraram ${brl(soma(entradas(doMes())))}${agrupar(entradas(doMes()), renda).map(([n, l]) => ` · ${n} ${brl(soma(l))}`).join('')}</div>${cartaoSaldo()}${avisoRepasse()}${comparacao()}${lembretes()}${rosca(s, total)}${barrasMeses()}
+    return `<h1>Saíram ${brl(total)} em ${nomeMes(mes).split(' ')[0]}</h1><div class="sub">Entraram ${brl(soma(entradas(doMes())))}${agrupar(entradas(doMes()), renda).map(([n, l]) => ` · ${n} ${brl(soma(l))}`).join('')}${emprestados(doMes()).length ? `<br>Fora da renda: ${EMPRESTADO} ${brl(soma(emprestados(doMes())))}` : ''}</div>${cartaoSaldo()}${avisoRepasse()}${comparacao()}${lembretes()}${rosca(s, total)}${barrasMeses()}
       <div class="card">${saldos}${ultima ? `<div class="sub">Atualizado em ${new Date(ultima).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short' })}</div>` : ''}</div>
       <button class="pri" id="atualizar">Atualizar agora</button>${grupos}
       ${internas.length ? `<h2>Entre minhas contas</h2><div class="card">${internas.map((t) => linha(t)).join('')}</div>` : ''}`;
@@ -387,12 +390,12 @@ const telas = {
   entradas() {
     const pre = prefixo();
     const base = visiveis().filter((t) => t.data.startsWith(pre) && t.valor > 0);
-    const tipos = { 'Todas':entradas(base), 'Salário':[], 'Outlier':[], 'Outra renda':[], 'Entra e sai':base.filter((t) => ehRepasse(t) && !ehDivida(t)), 'Me pagando':base.filter(ehDivida), 'Falta classificar':[] };
+    const tipos = { 'Todas':entradas(base), 'Salário':[], 'Outlier':[], 'Outra renda':[], [EMPRESTADO]:emprestados(base), 'Entra e sai':base.filter((t) => ehRepasse(t) && !ehDivida(t)), 'Me pagando':base.filter(ehDivida), 'Falta classificar':[] };
     for (const t of tipos.Todas) tipos[renda(t)].push(t);
     const lista = tipos[filtro];
     const pessoa = ([n, ts]) => {
       const nome = ['Entra e sai', 'Me pagando'].includes(filtro) ? '' : renda(ts[0]), linhas = ts.sort((a, b) => b.data.localeCompare(a.data)).map((t) => linha(t)).join('');
-      const botoes = nome ? `<div class="chips">${RENDAS.map((x) => `<button data-renda="${x}" data-de="${esc(ts[0].id)}" class="${x === nome ? 'on' : ''}">${x}</button>`).join('')}<button data-repassar="${esc(ts[0].id)}">Entra e sai</button><button data-pagando="${esc(ts[0].id)}">Está me pagando</button></div>` : `<div class="sub">${esc(nomeRepasse(ts[0].categoria))}</div>`;
+      const botoes = nome ? `<div class="chips">${TIPOS_ENTRADA.map((x) => `<button data-renda="${x}" data-de="${esc(ts[0].id)}" class="${x === nome ? 'on' : ''}">${x}</button>`).join('')}<button data-repassar="${esc(ts[0].id)}">Entra e sai</button><button data-pagando="${esc(ts[0].id)}">Está me pagando</button></div>` : `<div class="sub">${esc(nomeRepasse(ts[0].categoria))}</div>`;
       return `<div class="card"><div class="row"><b>${esc(n)}</b><b>${brl(soma(ts))}</b></div>${botoes}${recolher(ts, linhas)}</div>`;
     };
     const secao = (nome, l) => l.length ? `<h2 class="row"><span>${nome}</span><span>${brl(soma(l))}</span></h2>` + agrupar(l, (t) => t.nome_final).sort((a, b) => soma(b[1]) - soma(a[1])).map(pessoa).join('') : '';
@@ -440,7 +443,7 @@ const telas = {
     const por = (chave) => agrupar(s, chave).sort((a, b) => soma(b[1]) - soma(a[1])).map(([n, ts]) => linhaR(n, brl(soma(ts)))).join('') || '<p class="sub">Nada neste mês.</p>';
     const resultado = Math.round((soma(e) - soma(s)) * 100) / 100;
     return `<h1>Relatório de ${nomeMes(mes)}</h1><div class="sub">${{ tudo:'Todas as contas', pessoal:'Contas pessoais', mei:'Contas do MEI' }[visao]}</div>
-      <div class="card">${linhaR('Entraram', brl(soma(e)))}${agrupar(e, renda).map(([n, l]) => linhaR('· ' + n, brl(soma(l)))).join('')}${linhaR('Saíram', brl(soma(s)))}${linhaR(resultado < 0 ? 'Faltou' : 'Sobrou', brl(resultado))}</div>
+      <div class="card">${linhaR('Entraram', brl(soma(e)))}${agrupar(e, renda).map(([n, l]) => linhaR('· ' + n, brl(soma(l)))).join('')}${linhaR('Saíram', brl(soma(s)))}${linhaR(resultado < 0 ? 'Faltou' : 'Sobrou', brl(resultado))}${emprestados(doMes()).length ? linhaR(`${EMPRESTADO} (fora da renda)`, brl(soma(emprestados(doMes())))) : ''}</div>
       <h2>Por tipo</h2><div class="card">${por((t) => GRUPOS[t.grupo]?.[0] ?? 'Outros')}</div>
       <h2>Por categoria</h2><div class="card">${por((t) => t.categoria ?? 'Não identificado')}</div>
       <h2>Onde mais saiu</h2><div class="card">${agrupar(s, (t) => t.nome_final).sort((a, b) => soma(b[1]) - soma(a[1])).slice(0, 10).map(([n, ts]) => linhaR(n, brl(soma(ts)))).join('')}</div>
@@ -479,7 +482,7 @@ function desenhar() {
 const op = (v, nome, atual) => `<option value="${esc(v)}" ${v === atual ? 'selected' : ''}>${esc(nome)}</option>`;
 // tipo: 'entra', 'sai' ou 'regra' (vale para os dois lados).
 function campoCategoria(atual = NAO, tipo = 'regra') {
-  const rep = listaRepasses(), dv = listaDividas(), novo = !!PERGUNTA[atual], lista = tipo === 'entra' ? [...RENDAS, NAO] : tipo === 'sai' ? categorias() : [...RENDAS, ...categorias()];
+  const rep = listaRepasses(), dv = listaDividas(), novo = !!PERGUNTA[atual], lista = tipo === 'entra' ? [...TIPOS_ENTRADA, NAO] : tipo === 'sai' ? categorias() : [...TIPOS_ENTRADA, ...categorias()];
   if (!novo && !dosOutros(atual) && !lista.includes(atual)) lista.unshift(atual);
   return `<label>${tipo === 'entra' ? 'O que é esse dinheiro' : 'Categoria'}<select name="cat">${lista.map((c) => op(c, c, atual)).join('')}${tipo === 'entra' ? '' : op('__cat', '+ Nova categoria', atual)}
     <optgroup label="Entra e sai (não é meu)">${rep.map((c) => op(c, nomeRepasse(c), atual)).join('')}${op('__rep', '+ Novo entra e sai', atual)}</optgroup>
