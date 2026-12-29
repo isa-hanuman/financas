@@ -13,6 +13,12 @@
 <style>
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}button,.dia,[data-aba],[data-cat],select{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.ck,.ck-todos{display:none}[hidden]{display:none!important}
+.sel .ck{display:inline-block;width:20px;height:20px;border:2px solid #7c82a3;border-radius:6px;margin-right:10px;vertical-align:-5px}.sel .marcada .ck{background:#7c3aed url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E") center/16px no-repeat;border-color:#7c3aed}
+.sel .ck-todos{display:block;width:100%;min-height:44px;margin:10px 0 4px;font-size:14px}.sel .ck-todos.on{background:#2e2a55;border-color:#7c3aed}.sel .card .chips{display:none}
+main.sel{padding-bottom:calc(136px + env(safe-area-inset-bottom))}
+#selecionar{width:100%;min-height:44px;font-size:15px;margin:6px 0}
+.selbar{flex:1;padding:8px 10px}.selbar p{margin:0 0 8px;font-size:15px;font-weight:700;text-align:center}.selbar div{display:flex;gap:6px}nav .selbar button{flex-direction:row;min-height:48px;font-size:14px;background:#22263b;color:#f1f2fa;border-radius:12px;padding:4px}nav .selbar button.pri{background:linear-gradient(120deg,#7c3aed,#c0268f);font-weight:700}
 summary{cursor:pointer;padding:12px 0;font-size:14px;color:#c4b5fd}
 button:active,.dia:active{opacity:.65}button:disabled{opacity:.25}
 body{margin:0;background:#0d0f1a;color:#f1f2fa;font:16px/1.45 Literata,Georgia,serif;font-variant-numeric:tabular-nums}
@@ -223,7 +229,9 @@ function agrupar(l, chave) {
   return [...m];
 }
 
-const linha = (t, sinal = false) => `<div class="row dia" data-tx="${esc(t.id)}"><span>${data(t.data)} · ${esc(conta(t.account_id))}${quebrado(t.valor) ? '<span class="selo">quebrado</span>' : ''}${tagsDe(t).map((x) => ` <span class="tag">${esc(x)}</span>`).join('')}</span><span>${sinal && t.valor > 0 ? '+' : sinal ? '−' : ''}${brl(t.valor)}</span></div>`;
+const linha = (t, sinal = false) => `<div class="row dia" data-tx="${esc(t.id)}"><span><i class="ck"></i>${data(t.data)} · ${esc(conta(t.account_id))}${quebrado(t.valor) ? '<span class="selo">quebrado</span>' : ''}${tagsDe(t).map((x) => ` <span class="tag">${esc(x)}</span>`).join('')}</span><span>${sinal && t.valor > 0 ? '+' : sinal ? '−' : ''}${brl(t.valor)}</span></div>`;
+
+const marcarTodas = (ts) => ts.length > 1 ? `<button data-marcar class="ck-todos">Marcar as ${ts.length}</button>` : '';
 
 function cartoes(l, fechado = false) {
   return agrupar(l, (t) => t.nome_final)
@@ -231,7 +239,7 @@ function cartoes(l, fechado = false) {
     .map(([nome, ts], i) => `<div class="card lugar" style="--c:${CORES[i % CORES.length]}">
       <div class="row"><b>${esc(nome)}</b><b class="v">${brl(soma(ts))}</b></div>
       <div class="sub">${ts.length}× · média ${brl(soma(ts) / ts.length)}</div>
-      ${ts[0].valor < 0 ? `<div class="chips"><button data-naomeu="${esc(ts[0].id)}">Não é meu</button><button data-comprei="${esc(ts[0].id)}">Comprei pra alguém</button><button data-comtag="${esc(ts[0].id)}">+ Tag</button></div>` : ''}
+      ${marcarTodas(ts)}${ts[0].valor < 0 ? `<div class="chips"><button data-naomeu="${esc(ts[0].id)}">Não é meu</button><button data-comprei="${esc(ts[0].id)}">Comprei pra alguém</button><button data-comtag="${esc(ts[0].id)}">+ Tag</button></div>` : ''}
       ${((h) => fechado ? recolher(ts, h) : h)(ts.sort((a, b) => b.data.localeCompare(a.data)).map((t) => linha(t)).join(''))}</div>`).join('') || '<p class="sub">Nada aqui neste período.</p>';
 }
 
@@ -260,7 +268,7 @@ const tela = (g) => {
 };
 
 const DIVISOES = { grupo:'Por tipo', categoria:'Por categoria', banco:'Por banco' };
-let divisao = 'grupo';
+let divisao = 'grupo', selecao = null;
 let filtro = 'Todas', periodo = 'mes', qualSaldo = 'tudo', gasto = 'meus', filtroTag = '';
 const TIPOS_GASTO = { meus:'Meus gastos', compras:'Compras', contas:'Contas', fora_curva:'Fora da curva', pix_pequeno:'Pix', outros:'Não são meus', deve:'Comprei pra alguém' };
 const prefixo = () => ({ mes, ano:mes.slice(0, 4), tudo:'' }[periodo]);
@@ -364,8 +372,8 @@ const telas = {
     return `<h1>Gastos</h1><div class="sub">${brl(soma(l))}</div>
       <div class="sub">${TIPOS_GASTO[gasto]}${filtroTag ? ` com #${esc(filtroTag)}` : ''}, ${textoPeriodo()}</div>${trocaPeriodo()}${chips('gasto', Object.entries(TIPOS_GASTO), gasto)}
       ${tags.length ? `<div class="sub" style="margin-top:12px">Tags</div>${chips('ftag', tags.map((x) => [esc(x), '#' + esc(x)]), esc(filtroTag))}` : ''}
-      ${mesAMes(l)}<h2>${{ outros:'De quem é', deve:'Para quem' }[gasto] ?? 'Por categoria'}</h2>`
-      + (cats.map(([c, ts], n) => barra(rotulo(c), `${ts.length}× · ${brl(soma(ts))}`, soma(ts) / max * 100, CORES[n % CORES.length], `data-cat="${esc(c)}" data-so="filtro"`)).join('')
+      ${selecao ? '' : mesAMes(l)}${selecao ? cartoes(l, periodo !== 'mes') : ''}<h2${selecao ? ' hidden' : ''}>${{ outros:'De quem é', deve:'Para quem' }[gasto] ?? 'Por categoria'}</h2>`
+      + (selecao ? '' : cats.map(([c, ts], n) => barra(rotulo(c), `${ts.length}× · ${brl(soma(ts))}`, soma(ts) / max * 100, CORES[n % CORES.length], `data-cat="${esc(c)}" data-so="filtro"`)).join('')
       || `<p class="sub">${{ outros:'Nada aqui. Abra um gasto e toque em "Não é meu".', deve:'Nada aqui. Abra um gasto e toque em "Comprei pra alguém".' }[gasto] ?? 'Nada aqui neste período.'}</p>`);
   },
   categoria() {
@@ -396,7 +404,7 @@ const telas = {
     const pessoa = ([n, ts]) => {
       const nome = ['Entra e sai', 'Me pagando'].includes(filtro) ? '' : renda(ts[0]), linhas = ts.sort((a, b) => b.data.localeCompare(a.data)).map((t) => linha(t)).join('');
       const botoes = nome ? `<div class="chips">${TIPOS_ENTRADA.map((x) => `<button data-renda="${x}" data-de="${esc(ts[0].id)}" class="${x === nome ? 'on' : ''}">${x}</button>`).join('')}<button data-repassar="${esc(ts[0].id)}">Entra e sai</button><button data-pagando="${esc(ts[0].id)}">Está me pagando</button></div>` : `<div class="sub">${esc(nomeRepasse(ts[0].categoria))}</div>`;
-      return `<div class="card"><div class="row"><b>${esc(n)}</b><b>${brl(soma(ts))}</b></div>${botoes}${recolher(ts, linhas)}</div>`;
+      return `<div class="card"><div class="row"><b>${esc(n)}</b><b>${brl(soma(ts))}</b></div>${marcarTodas(ts)}${botoes}${recolher(ts, linhas)}</div>`;
     };
     const secao = (nome, l) => l.length ? `<h2 class="row"><span>${nome}</span><span>${brl(soma(l))}</span></h2>` + agrupar(l, (t) => t.nome_final).sort((a, b) => soma(b[1]) - soma(a[1])).map(pessoa).join('') : '';
     return `<h1>Entradas</h1><div class="sub">${brl(soma(lista))}</div>
@@ -469,6 +477,7 @@ function desenhar() {
   app.innerHTML = (DEMO ? '<div class="card aviso">Demonstração: dados inventados.</div>' : '') + avisos()
     + (['ajustes', 'metas'].includes(aba) || !mei().size ? '' : `<select id="visao" aria-label="Contas">${[['tudo', 'Todas as contas'], ['pessoal', 'Só pessoal'], ['mei', 'Só MEI']].map(([v, n]) => `<option value="${v}" ${v === visao ? 'selected' : ''}>${n}</option>`).join('')}</select>`)
     + (['ajustes', 'metas', 'assinaturas', 'repasses'].includes(aba) ? '' : `<div class="passo">${setaMes(1, 'voltar', 'Mês anterior')}<select id="mes" aria-label="Mês">${meses.map((m) => `<option value="${m}" ${m === mes ? 'selected' : ''}>${nomeMes(m)}</option>`).join('')}</select>${setaMes(-1, 'ir', 'Próximo mês')}</div>`)
+    + (!selecao && (cat || ['compras', 'entradas', 'contas', 'fora_curva', 'pix_pequeno'].includes(aba)) ? '<button id="selecionar">Selecionar várias</button>' : '')
     + telas[cat ? 'categoria' : aba]();
   const titulo = (cat && rotulo(cat)) ?? (aba === 'compras' ? 'Gastos' : GRUPOS[aba]?.[0]) ?? ABAS[aba], h1 = app.querySelector('h1');
   if (h1?.textContent === titulo) h1.className = 'oculto';
@@ -477,14 +486,75 @@ function desenhar() {
   $('#nav').hidden = false;
   $('#nav').innerHTML = PRINCIPAIS.map((k) => `<button data-aba="${k}" class="${k === aba ? 'on' : ''}">${ico(k)}${ABAS[k]}</button>`).join('')
     + `<button data-mais class="${PRINCIPAIS.includes(aba) ? '' : 'on'}">${ico('mais')}Mais</button>`;
+  app.classList.toggle('sel', !!selecao);
+  if (selecao) pintarSelecao();
+}
+
+// Seleção de várias transações: continua valendo ao trocar de filtro, mês ou tela, até salvar ou cancelar.
+const escolhidas = () => estado.txs.filter((t) => selecao.has(t.id));
+const idsDe = (el) => [...el.querySelectorAll('[data-tx]')].map((x) => x.dataset.tx);
+function marcar(ids) {
+  const todas = ids.length > 0 && ids.every((id) => selecao.has(id));
+  for (const id of ids) todas ? selecao.delete(id) : selecao.add(id);
+  pintarSelecao();
+}
+function pintarSelecao() {
+  for (const el of app.querySelectorAll('[data-tx]')) { const s = selecao.has(el.dataset.tx); el.classList.toggle('marcada', s); el.setAttribute('aria-pressed', s); }
+  for (const b of app.querySelectorAll('[data-marcar]')) {
+    const ids = idsDe(b.closest('.card')), tem = ids.filter((id) => selecao.has(id)).length;
+    b.classList.toggle('on', tem > 0); b.textContent = tem === ids.length ? `Desmarcar as ${ids.length}` : tem ? `Marcar as ${ids.length} (${tem} marcada${tem > 1 ? 's' : ''})` : `Marcar as ${ids.length}`;
+  }
+  const l = escolhidas(), aqui = idsDe(app), cheio = aqui.length > 0 && aqui.every((id) => selecao.has(id));
+  $('#nav').innerHTML = `<div class="selbar"><p>${l.length ? `${l.length} ${l.length === 1 ? 'marcada' : 'marcadas'} · ${brl(soma(l))}` : 'Toque no que quer marcar'}</p><div><button data-sel="cancelar">Cancelar</button><button data-sel="tudo" ${aqui.length ? '' : 'disabled'}>${cheio ? 'Desmarcar tudo' : 'Marcar tudo'}</button><button data-sel="ok" class="pri" ${l.length ? '' : 'disabled'}>Classificar</button></div></div>`;
+}
+const tagsComuns = (l) => (l[0]?.tags ?? []).filter((x) => l.every((t) => (t.tags ?? []).includes(x)));
+function editarVarias() {
+  const l = escolhidas(), entra = l.every((t) => t.valor > 0), sai = l.every((t) => t.valor < 0), nomes = new Set(l.map(chaveDe)).size, comuns = tagsComuns(l);
+  dlg.innerHTML = `<form id="fem"><p><b>${l.length} ${l.length === 1 ? 'transação' : 'transações'} · ${brl(soma(l))}</b></p>
+    <label>Tags (separe por vírgula)<input name="tags" value="${esc(comuns.join(', '))}" placeholder="viagem, casa" autocapitalize="none"></label>
+    ${todasTags().length ? `<div class="chips">${todasTags().map((x) => `<button type="button" data-tag="${esc(x)}" class="${comuns.includes(x) ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>` : ''}
+    ${campoCategoria('', entra ? 'entra' : sai ? 'sai' : 'misto')}
+    <label class="check" data-sempre hidden><input type="checkbox" name="sempre"> Aplicar também no resto e nas próximas ${nomes === 1 ? 'desse nome' : `desses ${nomes} nomes`}</label>
+    <button class="pri">Salvar</button> <button type="button" data-fechar>Voltar</button></form>`;
+  dlg.showModal();
+}
+async function salvarVarias(v) {
+  const l = escolhidas(), categoria = lerCategoria(v), antes = tagsComuns(l), agora = lerTags(v.tags);
+  const novas = agora.filter((x) => !antes.includes(x)), tiradas = antes.filter((x) => !agora.includes(x));
+  const juntar = (atuais) => [...new Set([...(atuais ?? []).filter((x) => !tiradas.includes(x)), ...novas])];
+  const lotes = new Map();
+  for (const t of l) {
+    const campos = {};
+    if (novas.length || tiradas.length) campos.tags = juntar(t.tags);
+    if (categoria) Object.assign(campos, { categoria, grupo:grupoDe(t, categoria), editado_por_mim:true });
+    if (!Object.keys(campos).length) continue;
+    const k = JSON.stringify(campos);
+    if (!lotes.has(k)) lotes.set(k, []);
+    lotes.get(k).push(t);
+  }
+  for (const [k, ts] of lotes) {
+    const campos = JSON.parse(k);
+    for (let i = 0; i < ts.length; i += 100) {
+      const parte = ts.slice(i, i + 100);
+      if (!DEMO) ok(await sb.from('transactions').update(campos).in('id', parte.map((t) => t.id)));
+      for (const t of parte) Object.assign(t, campos);
+    }
+  }
+  if (categoria && v.sempre) {
+    const porChave = new Map(l.map((t) => [chaveDe(t), t]));
+    for (const [padrao, t] of porChave) await guardarRegra({ padrao, nome_final:t.nome_final, categoria, tags:juntar(regraDe(t)?.tags), prioridade:100 });
+    if (DEMO) for (const t of estado.txs) if (porChave.has(chaveDe(t))) Object.assign(t, { categoria, grupo:grupoDe(t, categoria) });
+    await aplicarRegras();
+  }
+  selecao = null;
 }
 
 const op = (v, nome, atual) => `<option value="${esc(v)}" ${v === atual ? 'selected' : ''}>${esc(nome)}</option>`;
 // tipo: 'entra', 'sai' ou 'regra' (vale para os dois lados).
 function campoCategoria(atual = NAO, tipo = 'regra') {
-  const rep = listaRepasses(), dv = listaDividas(), novo = !!PERGUNTA[atual], lista = tipo === 'entra' ? [...TIPOS_ENTRADA, NAO] : tipo === 'sai' ? categorias() : [...TIPOS_ENTRADA, ...categorias()];
-  if (!novo && !dosOutros(atual) && !lista.includes(atual)) lista.unshift(atual);
-  return `<label>${tipo === 'entra' ? 'O que é esse dinheiro' : 'Categoria'}<select name="cat">${lista.map((c) => op(c, c, atual)).join('')}${tipo === 'entra' ? '' : op('__cat', '+ Nova categoria', atual)}
+  const rep = listaRepasses(), dv = listaDividas(), novo = !!PERGUNTA[atual], lista = tipo === 'misto' ? [] : tipo === 'entra' ? [...TIPOS_ENTRADA, NAO] : tipo === 'sai' ? categorias() : [...TIPOS_ENTRADA, ...categorias()];
+  if (atual && !novo && !dosOutros(atual) && !lista.includes(atual)) lista.unshift(atual);
+  return `<label>${tipo === 'entra' ? 'O que é esse dinheiro' : 'Categoria'}<select name="cat">${atual ? '' : op('', 'Não mudar', '')}${lista.map((c) => op(c, c, atual)).join('')}${['entra', 'misto'].includes(tipo) ? '' : op('__cat', '+ Nova categoria', atual)}
     <optgroup label="Entra e sai (não é meu)">${rep.map((c) => op(c, nomeRepasse(c), atual)).join('')}${op('__rep', '+ Novo entra e sai', atual)}</optgroup>
     <optgroup label="Comprei pra alguém (vai me pagar)">${dv.map((c) => op(c, nomeRepasse(c), atual)).join('')}${op('__deve', '+ Nova pessoa', atual)}</optgroup></select></label>
     <label data-novo ${novo ? '' : 'hidden'}><span>${PERGUNTA[atual] ?? ''}</span><input name="novo" maxlength="40" ${novo ? 'required' : ''}></label>`;
@@ -559,10 +629,18 @@ async function tentar(fn) {
 }
 
 document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-comprei],[data-pagando],[data-gasto],[data-ftag],[data-naomeu],[data-comtag],[data-filtro],[data-periodo],[data-saldo],[data-renda],[data-repassar],[data-entrega],[data-tag],[data-aba],[data-cat],[data-voltar],[data-avancar],[data-mes],[data-tx],[data-regra],[data-fechar],[data-apagar],[data-meta],[data-apagar-meta],[data-das],[data-div],[data-mais],#atualizar,#pdf,#sair');
+  const el = e.target.closest('[data-sel],[data-marcar],#selecionar,[data-comprei],[data-pagando],[data-gasto],[data-ftag],[data-naomeu],[data-comtag],[data-filtro],[data-periodo],[data-saldo],[data-renda],[data-repassar],[data-entrega],[data-tag],[data-aba],[data-cat],[data-voltar],[data-avancar],[data-mes],[data-tx],[data-regra],[data-fechar],[data-apagar],[data-meta],[data-apagar-meta],[data-das],[data-div],[data-mais],#atualizar,#pdf,#sair');
   if (!el) return;
   const d = el.dataset;
-  if (d.gasto) { gasto = d.gasto; filtroTag = ''; desenhar(); }
+  if (el.id === 'selecionar') { selecao = new Set(); desenhar(); }
+  else if (d.sel) {
+    if (d.sel === 'tudo') marcar(idsDe(app));
+    else if (d.sel === 'ok') editarVarias();
+    else { selecao = null; desenhar(); }
+  }
+  else if (d.marcar !== undefined) marcar(idsDe(el.closest('.card')));
+  else if (selecao && d.tx) marcar([d.tx]);
+  else if (d.gasto) { gasto = d.gasto; filtroTag = ''; desenhar(); }
   else if (d.ftag) { filtroTag = filtroTag === d.ftag ? '' : d.ftag; desenhar(); }
   else if (d.naomeu) editarTx(estado.txs.find((t) => t.id === d.naomeu), listaRepasses()[0] ?? '__rep', listaRepasses().length ? 'cat' : 'novo');
   else if (d.comprei || d.pagando) editarTx(estado.txs.find((t) => t.id === (d.comprei || d.pagando)), listaDividas()[0] ?? '__deve', listaDividas().length ? 'cat' : 'novo');
@@ -607,6 +685,7 @@ document.addEventListener('change', (e) => {
     const f = e.target.form, v = e.target.value, novo = !!PERGUNTA[v], campo = f.querySelector('[data-novo]');
     campo.hidden = !novo; f.elements.novo.required = novo;
     if (novo) campo.firstElementChild.textContent = PERGUNTA[v];
+    const sempre = f.querySelector('[data-sempre]'); if (sempre) sempre.hidden = !v;
     if (novo) f.elements.novo.focus();
     // Entrega costuma ser um Pix ou saque específico, não tudo que vai para aquela pessoa.
     const t = estado.txs.find((x) => x.id === f.dataset.id);
@@ -633,7 +712,10 @@ document.addEventListener('submit', (e) => {
       }
       return;
     }
-    if (f.id === 'orc') {
+    if (f.id === 'fem') {
+      const b = f.querySelector('.pri'); b.disabled = true; b.textContent = 'Salvando…';
+      await salvarVarias(v);
+    } else if (f.id === 'orc') {
       await salvarCfg({ orcamentos:Object.fromEntries(categorias().map((c, i) => [c, Number(v['c' + i])]).filter(([, n]) => n > 0)) });
     } else if (f.id === 'fmei') {
       await salvarCfg({ contas_mei:new FormData(f).getAll('mei') });
