@@ -2,7 +2,9 @@
 
 const centavos = (v) => Math.round(Math.abs(v) * 100);
 // "Entra e sai": dinheiro de outra pessoa que só passa pela conta. Fica guardado na categoria como "Repasse: Nome".
-export const ehRepasse = (t) => /^Repasse/.test(t.categoria ?? '');
+// "Me deve": você comprou para alguém e a pessoa vai pagando. Fica como "Me deve: Nome". Os dois ficam fora de renda e gasto.
+export const ehDivida = (t) => /^Me deve/.test(t.categoria ?? '');
+export const ehRepasse = (t) => ehDivida(t) || /^Repasse/.test(t.categoria ?? '');
 const gasto = (t) => t.valor < 0 && !t.eh_transferencia_propria && !ehRepasse(t);
 const DIA_MS = 864e5;
 const emDias = (iso) => Math.round(Date.parse(iso + 'T00:00:00Z') / DIA_MS);
@@ -106,4 +108,16 @@ export function possiveisEntregas(txs, categoria) {
     && /PIX|SAQUE/i.test(`${t.descricao_original} ${t.tipo_pagamento ?? ''}`)
     && chegadas.some((d) => emDias(t.data) >= d && emDias(t.data) - d <= 10))
     .sort((a, b) => b.data.localeCompare(a.data)).slice(0, 8);
+}
+
+// Compras que podem ser a que a pessoa está pagando: saídas de até 6 meses antes do último pagamento, de valor igual ou maior.
+// Primeiro as que batem certinho com o total pago ou com um número de parcelas; depois as mais recentes.
+export function possiveisCompras(txs, categoria) {
+  const pagos = txs.filter((t) => t.categoria === categoria && t.valor > 0);
+  if (!pagos.length) return [];
+  const fim = Math.max(...pagos.map((t) => emDias(t.data))), menor = Math.min(...pagos.map((t) => centavos(t.valor)));
+  const total = pagos.reduce((s, t) => s + centavos(t.valor), 0);
+  const nota = (t) => { const v = centavos(t.valor); return v === total ? 0 : v % menor === 0 && v / menor <= 24 ? 1 : 2; };
+  return txs.filter((t) => gasto(t) && centavos(t.valor) >= menor && emDias(t.data) <= fim && fim - emDias(t.data) <= 180)
+    .sort((a, b) => nota(a) - nota(b) || b.data.localeCompare(a.data)).slice(0, 8);
 }

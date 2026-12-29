@@ -61,7 +61,7 @@ label.check{display:flex;gap:8px;align-items:center;margin:8px 0}label.check inp
 <nav id="nav" hidden></nav>
 <dialog id="dlg"></dialog>
 <script type="module">
-import { orcamentos, contasMei, situacaoDas, assinaturas, meta, proximaFatura, ehRepasse, repasses, possiveisEntregas } from './funcoes.js?v=3';
+import { orcamentos, contasMei, situacaoDas, assinaturas, meta, proximaFatura, ehRepasse, ehDivida, repasses, possiveisEntregas, possiveisCompras } from './funcoes.js?v=5';
 
 // Preencher depois de criar o projeto no Supabase. A chave "anon/publishable" é pública; o RLS protege os dados.
 const SUPABASE_URL = 'https://piobxjcsavxqdjfsylwt.supabase.co';
@@ -78,8 +78,10 @@ const ICONES = { inicio:'M4 11l8-7 8 7v9h-5v-6H9v6H4z', compras:'M6 8h12l1 12H5z
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"${n === 'mais' ? ' style="stroke-width:3"' : ''}><path d="${ICONES[n]}"/></svg>`;
 
 const NAO = 'Não identificado', RENDAS = ['Salário', 'Outra renda'];
-const nomeRepasse = (c) => c.replace(/^Repasse:?\s*/, '') || 'Geral';
-const rotulo = (c) => c.startsWith('Repasse') ? nomeRepasse(c) : c;
+const dosOutros = (c) => ehRepasse({ categoria:c }), deve = (c) => ehDivida({ categoria:c });
+const nomeRepasse = (c) => c.replace(/^(Repasse|Me deve):?\s*/, '') || 'Geral';
+const rotulo = (c) => dosOutros(c) ? nomeRepasse(c) : c;
+const PERGUNTA = { __cat:'Nome da categoria', __rep:'De quem é ou para quem vai (ex.: Vó)', __deve:'Para quem você comprou (ex.: Ana)' };
 const chaveDe = (t) => t.contraparte_nome || t.descricao_original;
 const PRINCIPAIS = ['inicio','compras','entradas','orcamento'];
 
@@ -154,10 +156,11 @@ const tagsDe = (t) => [...new Set([...(t.tags ?? []), ...(regraDe(t)?.tags ?? []
 const todasTags = () => [...new Set([...estado.txs.flatMap((t) => t.tags ?? []), ...estado.regras.flatMap((x) => x.tags ?? [])])].sort((a, b) => a.localeCompare(b));
 const usadas = () => new Set([...estado.txs, ...estado.regras].map((x) => x.categoria).filter(Boolean));
 const categorias = () => {
-  const extras = [...usadas()].filter((c) => !CATEGORIAS.includes(c) && !RENDAS.includes(c) && !c.startsWith('Repasse')).sort((a, b) => a.localeCompare(b));
+  const extras = [...usadas()].filter((c) => !CATEGORIAS.includes(c) && !RENDAS.includes(c) && !dosOutros(c)).sort((a, b) => a.localeCompare(b));
   return [...CATEGORIAS.filter((c) => c !== NAO), ...extras, NAO];
 };
-const listaRepasses = () => [...usadas()].filter((c) => c.startsWith('Repasse')).sort();
+const listaRepasses = () => [...usadas()].filter((c) => dosOutros(c) && !deve(c)).sort();
+const listaDividas = () => [...usadas()].filter(deve).sort();
 
 async function carregar() {
   if (DEMO) { if (!estado.txs.length) { estado = demo(); estado.contas = comMovimento(estado.contas, estado.txs); } return; }
@@ -225,7 +228,7 @@ function cartoes(l, fechado = false) {
     .map(([nome, ts], i) => `<div class="card lugar" style="--c:${CORES[i % CORES.length]}">
       <div class="row"><b>${esc(nome)}</b><b class="v">${brl(soma(ts))}</b></div>
       <div class="sub">${ts.length}× · média ${brl(soma(ts) / ts.length)}</div>
-      ${ts[0].valor < 0 ? `<div class="chips"><button data-naomeu="${esc(ts[0].id)}">Não é meu</button><button data-comtag="${esc(ts[0].id)}">+ Tag</button></div>` : ''}
+      ${ts[0].valor < 0 ? `<div class="chips"><button data-naomeu="${esc(ts[0].id)}">Não é meu</button><button data-comprei="${esc(ts[0].id)}">Comprei pra alguém</button><button data-comtag="${esc(ts[0].id)}">+ Tag</button></div>` : ''}
       ${((h) => fechado ? recolher(ts, h) : h)(ts.sort((a, b) => b.data.localeCompare(a.data)).map((t) => linha(t)).join(''))}</div>`).join('') || '<p class="sub">Nada aqui neste período.</p>';
 }
 
@@ -256,7 +259,7 @@ const tela = (g) => {
 const DIVISOES = { grupo:'Por tipo', categoria:'Por categoria', banco:'Por banco' };
 let divisao = 'grupo';
 let filtro = 'Todas', periodo = 'mes', qualSaldo = 'tudo', gasto = 'meus', filtroTag = '';
-const TIPOS_GASTO = { meus:'Meus gastos', compras:'Compras', contas:'Contas', fora_curva:'Fora da curva', pix_pequeno:'Pix', outros:'Não são meus' };
+const TIPOS_GASTO = { meus:'Meus gastos', compras:'Compras', contas:'Contas', fora_curva:'Fora da curva', pix_pequeno:'Pix', outros:'Não são meus', deve:'Comprei pra alguém' };
 const prefixo = () => ({ mes, ano:mes.slice(0, 4), tudo:'' }[periodo]);
 const textoPeriodo = () => ({ mes:nomeMes(mes), ano:'em ' + mes.slice(0, 4), tudo:'em todo o histórico' }[periodo]);
 const trocaPeriodo = () => `<div class="troca" style="margin-top:10px">${[['mes', 'Mês'], ['ano', 'Ano'], ['tudo', 'Tudo']].map(([k, n]) => `<button data-periodo="${k}" aria-pressed="${k === periodo}">${n}</button>`).join('')}</div>`;
@@ -267,7 +270,8 @@ const mesAMes = (l) => {
 const recolher = (ts, html) => periodo === 'mes' ? html : `<details><summary>${ts.length} ${ts.length === 1 ? 'transação' : 'transações'}</summary>${html}</details>`;
 function gastosDoTipo() {
   const base = visiveis().filter((t) => t.valor < 0 && t.data.startsWith(prefixo()));
-  if (gasto === 'outros') return base.filter(ehRepasse);
+  if (gasto === 'outros') return base.filter((t) => ehRepasse(t) && !ehDivida(t));
+  if (gasto === 'deve') return base.filter(ehDivida);
   return saidas(base).filter((t) => gasto === 'meus' || t.grupo === gasto);
 }
 const gastosFiltrados = () => gastosDoTipo().filter((t) => !filtroTag || tagsDe(t).includes(filtroTag));
@@ -315,17 +319,18 @@ function barrasMeses() {
   return `<div class="card"><div class="row"><b>Últimos 6 meses</b><span class="sub"><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#34d399"></i> entrou &nbsp;<i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#fb7185"></i> saiu</span></div><svg class="meses" viewBox="0 0 300 ${H + 20}" role="img" aria-label="Entradas e saídas dos últimos 6 meses">${barras}</svg></div>`;
 }
 
-const situacao = (r) => r.saldo > 0 ? `Falta entregar ${brl(r.saldo)}` : r.saldo < 0 ? `Você adiantou ${brl(r.saldo)}` : 'Tudo entregue';
+const situacao = (r) => deve(r.categoria) ? (!r.saiu ? `Já te pagou ${brl(r.entrou)}` : r.saldo < 0 ? `Falta te pagar ${brl(r.saldo)}` : r.saldo > 0 ? `Pagou ${brl(r.saldo)} a mais` : 'Tudo pago') : r.saldo > 0 ? `Falta entregar ${brl(r.saldo)}` : r.saldo < 0 ? `Você adiantou ${brl(r.saldo)}` : 'Tudo entregue';
 function avisoRepasse() {
-  const l = repasses(visiveis()).filter((r) => r.saldo > 0);
-  return l.length ? `<button class="barra" data-aba="repasses"><span class="row"><span>Não é seu, falta entregar</span><b>${brl(l.reduce((s, r) => s + r.saldo * 100, 0) / 100)}</b></span><span class="sub">${l.map((r) => `${esc(nomeRepasse(r.categoria))} ${brl(r.saldo)}`).join(' · ')}</span></button>` : '';
+  const todos = repasses(visiveis()), l = todos.filter((r) => r.saldo > 0 && !deve(r.categoria)), dv = todos.filter((r) => r.saldo < 0 && deve(r.categoria));
+  const total = (x) => brl(x.reduce((s, r) => s + Math.abs(r.saldo) * 100, 0) / 100);
+  return (dv.length ? `<button class="barra" data-aba="repasses"><span class="row"><span>Estão te devendo</span><b>${total(dv)}</b></span><span class="sub">${dv.map((r) => `${esc(nomeRepasse(r.categoria))} ${brl(r.saldo)}`).join(' · ')}</span></button>` : '') + (l.length ? `<button class="barra" data-aba="repasses"><span class="row"><span>Não é seu, falta entregar</span><b>${brl(l.reduce((s, r) => s + r.saldo * 100, 0) / 100)}</b></span><span class="sub">${l.map((r) => `${esc(nomeRepasse(r.categoria))} ${brl(r.saldo)}`).join(' · ')}</span></button>` : '');
 }
 
 // Saldo somado das contas. "Só o meu" tira o que falta entregar do entra e sai; "sem as faturas" tira também os cartões.
 function cartaoSaldo() {
   const l = estado.contas.filter((c) => daVisao(c.id)), cent = (v) => Math.round(Number(v ?? 0) * 100);
   const total = l.filter((c) => c.tipo !== 'CREDIT').reduce((x, c) => x + cent(c.saldo), 0);
-  const outros = repasses(visiveis()).filter((x) => x.saldo > 0).reduce((x, y) => x + cent(y.saldo), 0);
+  const outros = repasses(visiveis()).filter((x) => x.saldo > 0 && !deve(x.categoria)).reduce((x, y) => x + cent(y.saldo), 0);
   const faturas = l.filter((c) => c.tipo === 'CREDIT').reduce((x, c) => x + Math.max(0, cent(c.saldo)), 0);
   const v = (total - (qualSaldo === 'tudo' ? 0 : outros) - (qualSaldo === 'livre' ? faturas : 0)) / 100;
   const nota = { tudo:'Tudo que está nas contas agora', meu:outros ? `Sem ${brl(outros / 100)} que falta entregar` : 'Nada de outras pessoas com você agora', livre:`Sem ${brl(faturas / 100)} de fatura${outros ? ` e ${brl(outros / 100)} que falta entregar` : ''}` }[qualSaldo];
@@ -356,21 +361,21 @@ const telas = {
     return `<h1>Gastos</h1><div class="sub">${brl(soma(l))}</div>
       <div class="sub">${TIPOS_GASTO[gasto]}${filtroTag ? ` com #${esc(filtroTag)}` : ''}, ${textoPeriodo()}</div>${trocaPeriodo()}${chips('gasto', Object.entries(TIPOS_GASTO), gasto)}
       ${tags.length ? `<div class="sub" style="margin-top:12px">Tags</div>${chips('ftag', tags.map((x) => [esc(x), '#' + esc(x)]), esc(filtroTag))}` : ''}
-      ${mesAMes(l)}<h2>${gasto === 'outros' ? 'De quem é' : 'Por categoria'}</h2>`
+      ${mesAMes(l)}<h2>${{ outros:'De quem é', deve:'Para quem' }[gasto] ?? 'Por categoria'}</h2>`
       + (cats.map(([c, ts], n) => barra(rotulo(c), `${ts.length}× · ${brl(soma(ts))}`, soma(ts) / max * 100, CORES[n % CORES.length], `data-cat="${esc(c)}" data-so="filtro"`)).join('')
-      || `<p class="sub">${gasto === 'outros' ? 'Nada aqui. Abra um gasto e toque em "Não é meu".' : 'Nada aqui neste período.'}</p>`);
+      || `<p class="sub">${{ outros:'Nada aqui. Abra um gasto e toque em "Não é meu".', deve:'Nada aqui. Abra um gasto e toque em "Comprei pra alguém".' }[gasto] ?? 'Nada aqui neste período.'}</p>`);
   },
   categoria() {
     if (cat.startsWith('#')) {
       const l = doMes().filter((t) => tagsDe(t).includes(cat.slice(1))), sai = l.filter((t) => t.valor < 0), ent = l.filter((t) => t.valor > 0);
       return `<h1>${esc(cat)}</h1><div class="sub">Saíram ${brl(soma(sai))}${ent.length ? ` · entraram ${brl(soma(ent))}` : ''}</div>${cartoes(l)}`;
     }
-    if (cat.startsWith('Repasse')) {
+    if (dosOutros(cat)) {
       const x = repasses(visiveis()).find((y) => y.categoria === cat);
       if (!x) return `<h1>${esc(rotulo(cat))}</h1><p class="sub">Nenhuma transação aqui.</p>`;
-      const talvez = x.saldo > 0 ? possiveisEntregas(visiveis(), cat) : [];
-      return `<h1>${esc(rotulo(cat))}</h1><div class="sub">${situacao(x)}</div><div class="card"><div class="row"><span>Recebi</span><b>${brl(x.entrou)}</b></div><div class="row"><span>Entreguei</span><b>${brl(x.saiu)}</b></div></div>
-        ${talvez.length ? `<h2>Alguma destas foi a entrega?</h2>${talvez.map((t) => `<div class="card"><div class="row"><b>${esc(t.nome_final)}</b><b>${brl(t.valor)}</b></div><div class="sub">${data(t.data)} · ${esc(conta(t.account_id))}</div><div class="chips"><button data-entrega="${esc(t.id)}">Sim, foi a entrega</button></div></div>`).join('')}` : ''}
+      const dv = deve(cat), talvez = dv ? (x.saiu ? [] : possiveisCompras(visiveis(), cat)) : x.saldo > 0 ? possiveisEntregas(visiveis(), cat) : [];
+      return `<h1>${esc(rotulo(cat))}</h1><div class="sub">${situacao(x)}</div><div class="card"><div class="row"><span>${dv ? 'Comprei' : 'Recebi'}</span><b>${brl(dv ? x.saiu : x.entrou)}</b></div><div class="row"><span>${dv ? 'Já me pagou' : 'Entreguei'}</span><b>${brl(dv ? x.entrou : x.saiu)}</b></div>${dv && x.saiu ? `<div class="trilho" style="--c:#34d399"><i style="width:${Math.min(100, x.entrou / x.saiu * 100)}%"></i></div>` : ''}</div>
+        ${talvez.length ? `<h2>${dv ? 'Qual foi a compra?' : 'Alguma destas foi a entrega?'}</h2>${talvez.map((t) => `<div class="card"><div class="row"><b>${esc(t.nome_final)}</b><b>${brl(t.valor)}</b></div><div class="sub">${data(t.data)} · ${esc(conta(t.account_id))}</div><div class="chips"><button data-entrega="${esc(t.id)}">${dv ? 'Foi essa' : 'Sim, foi a entrega'}</button></div></div>`).join('')}` : ''}
         <h2>Tudo que passou</h2><div class="card">${x.txs.sort((a, b) => b.data.localeCompare(a.data)).map((t) => `<div class="sub" style="margin-top:8px">${esc(t.nome_final)}</div>${linha(t, true)}`).join('')}</div>`;
     }
     const l = (so ? gastosFiltrados() : saidas(doMes())).filter((t) => (t.categoria ?? NAO) === cat);
@@ -382,12 +387,12 @@ const telas = {
   entradas() {
     const pre = prefixo();
     const base = visiveis().filter((t) => t.data.startsWith(pre) && t.valor > 0);
-    const tipos = { 'Todas':entradas(base), 'Salário':[], 'Outra renda':[], 'Entra e sai':base.filter(ehRepasse), 'Falta classificar':[] };
+    const tipos = { 'Todas':entradas(base), 'Salário':[], 'Outra renda':[], 'Entra e sai':base.filter((t) => ehRepasse(t) && !ehDivida(t)), 'Me pagando':base.filter(ehDivida), 'Falta classificar':[] };
     for (const t of tipos.Todas) tipos[renda(t)].push(t);
     const lista = tipos[filtro];
     const pessoa = ([n, ts]) => {
-      const nome = filtro === 'Entra e sai' ? '' : renda(ts[0]), linhas = ts.sort((a, b) => b.data.localeCompare(a.data)).map((t) => linha(t)).join('');
-      const botoes = nome ? `<div class="chips">${RENDAS.map((x) => `<button data-renda="${x}" data-de="${esc(ts[0].id)}" class="${x === nome ? 'on' : ''}">${x}</button>`).join('')}<button data-repassar="${esc(ts[0].id)}">Entra e sai</button></div>` : `<div class="sub">${esc(nomeRepasse(ts[0].categoria))}</div>`;
+      const nome = ['Entra e sai', 'Me pagando'].includes(filtro) ? '' : renda(ts[0]), linhas = ts.sort((a, b) => b.data.localeCompare(a.data)).map((t) => linha(t)).join('');
+      const botoes = nome ? `<div class="chips">${RENDAS.map((x) => `<button data-renda="${x}" data-de="${esc(ts[0].id)}" class="${x === nome ? 'on' : ''}">${x}</button>`).join('')}<button data-repassar="${esc(ts[0].id)}">Entra e sai</button><button data-pagando="${esc(ts[0].id)}">Está me pagando</button></div>` : `<div class="sub">${esc(nomeRepasse(ts[0].categoria))}</div>`;
       return `<div class="card"><div class="row"><b>${esc(n)}</b><b>${brl(soma(ts))}</b></div>${botoes}${recolher(ts, linhas)}</div>`;
     };
     const secao = (nome, l) => l.length ? `<h2 class="row"><span>${nome}</span><span>${brl(soma(l))}</span></h2>` + agrupar(l, (t) => t.nome_final).sort((a, b) => soma(b[1]) - soma(a[1])).map(pessoa).join('') : '';
@@ -399,10 +404,12 @@ const telas = {
       ${(filtro === 'Todas' ? ['Falta classificar', ...RENDAS].map((n) => secao(n, tipos[n])).join('') : secao(filtro, lista)) || '<p class="sub">Nada aqui neste período.</p>'}`;
   },
   repasses() {
-    const l = repasses(visiveis());
-    return `<h1>Entra e sai</h1><p class="sub">Dinheiro que só passa pela sua conta. Não conta como renda nem como gasto.</p>`
-      + (l.map((x) => barra(nomeRepasse(x.categoria), situacao(x), x.entrou ? Math.min(100, x.saiu / x.entrou * 100) : 100, x.saldo > 0 ? '#fbbf24' : '#34d399', `data-cat="${esc(x.categoria)}"`)).join('')
-      || '<div class="card">Nenhum ainda. Em Entradas, toque em "Entra e sai" no dinheiro que não é seu e dê um nome, como "Vó".</div>');
+    const todos = repasses(visiveis()), dv = todos.filter((x) => deve(x.categoria)), l = todos.filter((x) => !deve(x.categoria));
+    const lista = (xs) => xs.map((x) => { const d = deve(x.categoria), [feito, total] = d ? [x.entrou, x.saiu] : [x.saiu, x.entrou];
+      return barra(nomeRepasse(x.categoria), situacao(x), total ? Math.min(100, feito / total * 100) : 100, (d ? x.saldo < 0 : x.saldo > 0) ? '#fbbf24' : '#34d399', `data-cat="${esc(x.categoria)}"`); }).join('');
+    return `<h1>Entra e sai</h1><p class="sub">Nada disso conta como sua renda nem como seu gasto.</p><h2>Comprei e estão me pagando</h2>`
+      + (lista(dv) || '<div class="card sub">Ninguém ainda. Em Gastos, toque em "Comprei pra alguém" na compra, ou em Entradas, toque em "Está me pagando" no pagamento.</div>')
+      + '<h2>Dinheiro dos outros</h2>' + (lista(l) || '<div class="card sub">Nenhum ainda. Em Entradas, toque em "Entra e sai" no dinheiro que não é seu e dê um nome, como "Vó".</div>');
   },
   tags() {
     const l = todasTags().map((n) => [n, doMes().filter((t) => t.valor < 0 && tagsDe(t).includes(n))]);
@@ -472,13 +479,14 @@ function desenhar() {
 const op = (v, nome, atual) => `<option value="${esc(v)}" ${v === atual ? 'selected' : ''}>${esc(nome)}</option>`;
 // tipo: 'entra', 'sai' ou 'regra' (vale para os dois lados).
 function campoCategoria(atual = NAO, tipo = 'regra') {
-  const rep = listaRepasses(), lista = tipo === 'entra' ? [...RENDAS, NAO] : tipo === 'sai' ? categorias() : [...RENDAS, ...categorias()];
-  if (atual !== '__rep' && !atual.startsWith('Repasse') && !lista.includes(atual)) lista.unshift(atual);
+  const rep = listaRepasses(), dv = listaDividas(), novo = !!PERGUNTA[atual], lista = tipo === 'entra' ? [...RENDAS, NAO] : tipo === 'sai' ? categorias() : [...RENDAS, ...categorias()];
+  if (!novo && !dosOutros(atual) && !lista.includes(atual)) lista.unshift(atual);
   return `<label>${tipo === 'entra' ? 'O que é esse dinheiro' : 'Categoria'}<select name="cat">${lista.map((c) => op(c, c, atual)).join('')}${tipo === 'entra' ? '' : op('__cat', '+ Nova categoria', atual)}
-    <optgroup label="Entra e sai (não é meu)">${rep.map((c) => op(c, nomeRepasse(c), atual)).join('')}${op('__rep', '+ Novo entra e sai', atual)}</optgroup></select></label>
-    <label data-novo ${atual === '__rep' ? '' : 'hidden'}><span>De quem é ou para quem vai (ex.: Vó)</span><input name="novo" maxlength="40" ${atual === '__rep' ? 'required' : ''}></label>`;
+    <optgroup label="Entra e sai (não é meu)">${rep.map((c) => op(c, nomeRepasse(c), atual)).join('')}${op('__rep', '+ Novo entra e sai', atual)}</optgroup>
+    <optgroup label="Comprei pra alguém (vai me pagar)">${dv.map((c) => op(c, nomeRepasse(c), atual)).join('')}${op('__deve', '+ Nova pessoa', atual)}</optgroup></select></label>
+    <label data-novo ${novo ? '' : 'hidden'}><span>${PERGUNTA[atual] ?? ''}</span><input name="novo" maxlength="40" ${novo ? 'required' : ''}></label>`;
 }
-const lerCategoria = (v) => v.cat === '__rep' ? 'Repasse: ' + v.novo.trim() : v.cat === '__cat' ? v.novo.trim() : v.cat;
+const lerCategoria = (v) => v.cat === '__deve' ? 'Me deve: ' + v.novo.trim() : v.cat === '__rep' ? 'Repasse: ' + v.novo.trim() : v.cat === '__cat' ? v.novo.trim() : v.cat;
 const lerTags = (x) => [...new Set(String(x ?? '').split(',').map((y) => y.replace(/^[\s#]+/, '').trim()).filter(Boolean))];
 
 function editarTx(t, preset, foco) {
@@ -548,12 +556,13 @@ async function tentar(fn) {
 }
 
 document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-gasto],[data-ftag],[data-naomeu],[data-comtag],[data-filtro],[data-periodo],[data-saldo],[data-renda],[data-repassar],[data-entrega],[data-tag],[data-aba],[data-cat],[data-voltar],[data-avancar],[data-mes],[data-tx],[data-regra],[data-fechar],[data-apagar],[data-meta],[data-apagar-meta],[data-das],[data-div],[data-mais],#atualizar,#pdf,#sair');
+  const el = e.target.closest('[data-comprei],[data-pagando],[data-gasto],[data-ftag],[data-naomeu],[data-comtag],[data-filtro],[data-periodo],[data-saldo],[data-renda],[data-repassar],[data-entrega],[data-tag],[data-aba],[data-cat],[data-voltar],[data-avancar],[data-mes],[data-tx],[data-regra],[data-fechar],[data-apagar],[data-meta],[data-apagar-meta],[data-das],[data-div],[data-mais],#atualizar,#pdf,#sair');
   if (!el) return;
   const d = el.dataset;
   if (d.gasto) { gasto = d.gasto; filtroTag = ''; desenhar(); }
   else if (d.ftag) { filtroTag = filtroTag === d.ftag ? '' : d.ftag; desenhar(); }
   else if (d.naomeu) editarTx(estado.txs.find((t) => t.id === d.naomeu), listaRepasses()[0] ?? '__rep', listaRepasses().length ? 'cat' : 'novo');
+  else if (d.comprei || d.pagando) editarTx(estado.txs.find((t) => t.id === (d.comprei || d.pagando)), listaDividas()[0] ?? '__deve', listaDividas().length ? 'cat' : 'novo');
   else if (d.comtag) editarTx(estado.txs.find((t) => t.id === d.comtag), undefined, 'tags');
   else if (d.filtro) { filtro = d.filtro; desenhar(); }
   else if (d.periodo) { periodo = d.periodo; desenhar(); }
@@ -592,13 +601,13 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'mes') mes = e.target.value;
   else if (e.target.id === 'visao') visao = e.target.value;
   else if (e.target.name === 'cat') {
-    const f = e.target.form, v = e.target.value, novo = v === '__cat' || v === '__rep', campo = f.querySelector('[data-novo]');
+    const f = e.target.form, v = e.target.value, novo = !!PERGUNTA[v], campo = f.querySelector('[data-novo]');
     campo.hidden = !novo; f.elements.novo.required = novo;
-    campo.firstElementChild.textContent = v === '__cat' ? 'Nome da categoria' : 'De quem é ou para quem vai (ex.: Vó)';
+    if (novo) campo.firstElementChild.textContent = PERGUNTA[v];
     if (novo) f.elements.novo.focus();
     // Entrega costuma ser um Pix ou saque específico, não tudo que vai para aquela pessoa.
     const t = estado.txs.find((x) => x.id === f.dataset.id);
-    if (t && t.valor < 0 && (v === '__rep' || v.startsWith('Repasse'))) f.elements.sempre.checked = false;
+    if (t && t.valor < 0 && (v === '__rep' || v === '__deve' || dosOutros(v))) f.elements.sempre.checked = false;
     return;
   }
   else return;
