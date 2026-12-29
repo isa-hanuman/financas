@@ -77,7 +77,7 @@ const ABAS = { inicio:'Início', compras:'Gastos', contas:'Contas', fora_curva:'
 const ICONES = { inicio:'M4 11l8-7 8 7v9h-5v-6H9v6H4z', compras:'M6 8h12l1 12H5zM9 8a3 3 0 016 0', entradas:'M12 4v12M7 11l5 5 5-5M5 20h14', orcamento:'M4 20h16M7 16v-5M12 16V6M17 16v-8', mais:'M5 12h.01M12 12h.01M19 12h.01', contas:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', fora_curva:'M4 17l5-5 4 3 7-9M15 6h5v5', pix_pequeno:'M12 3l9 9-9 9-9-9z', assinaturas:'M5 12a7 7 0 0112-5l2 2M19 5v4h-4M19 12a7 7 0 01-12 5l-2-2M5 19v-4h4', repasses:'M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4', tags:'M4 4h8l8 8-8 8-8-8zM8.5 8.5h.01', metas:'M6 21V4h12l-3 4 3 4H6', relatorio:'M6 3h8l4 4v14H6zM9 12h6M9 16h6', ajustes:'M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 104 0 2 2 0 10-4 0M7 17a2 2 0 104 0 2 2 0 10-4 0', voltar:'M15 5l-7 7 7 7', ir:'M9 5l7 7-7 7', atras:'M20 12H5M11 6l-6 6 6 6', frente:'M4 12h15M13 6l6 6-6 6' };
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"${n === 'mais' ? ' style="stroke-width:3"' : ''}><path d="${ICONES[n]}"/></svg>`;
 
-const NAO = 'Não identificado', RENDAS = ['Salário', 'Outra renda'];
+const NAO = 'Não identificado', RENDAS = ['Salário', 'Outlier', 'Outra renda'];
 const dosOutros = (c) => ehRepasse({ categoria:c }), deve = (c) => ehDivida({ categoria:c });
 const nomeRepasse = (c) => c.replace(/^(Repasse|Me deve):?\s*/, '') || 'Geral';
 const rotulo = (c) => dosOutros(c) ? nomeRepasse(c) : c;
@@ -387,7 +387,7 @@ const telas = {
   entradas() {
     const pre = prefixo();
     const base = visiveis().filter((t) => t.data.startsWith(pre) && t.valor > 0);
-    const tipos = { 'Todas':entradas(base), 'Salário':[], 'Outra renda':[], 'Entra e sai':base.filter((t) => ehRepasse(t) && !ehDivida(t)), 'Me pagando':base.filter(ehDivida), 'Falta classificar':[] };
+    const tipos = { 'Todas':entradas(base), 'Salário':[], 'Outlier':[], 'Outra renda':[], 'Entra e sai':base.filter((t) => ehRepasse(t) && !ehDivida(t)), 'Me pagando':base.filter(ehDivida), 'Falta classificar':[] };
     for (const t of tipos.Todas) tipos[renda(t)].push(t);
     const lista = tipos[filtro];
     const pessoa = ([n, ts]) => {
