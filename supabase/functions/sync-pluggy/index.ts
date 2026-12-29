@@ -21,7 +21,7 @@ function ok<T>(r: { data: T; error: { message: string } | null }): T {
 }
 
 async function autorizado(req: Request) {
-  const segredo = env('CRON_SECRET');
+  const segredo = (await db.from('cron_token').select('token').maybeSingle()).data?.token;
   if (segredo && req.headers.get('x-cron-secret') === segredo) return true;
   const token = (req.headers.get('authorization') ?? '').replace(/^Bearer /i, '');
   const { data } = await db.auth.getUser(token);
