@@ -1,7 +1,9 @@
 // Orçamento, MEI/DAS, assinaturas, metas e vencimento da fatura. Funções puras, sem tela.
 
 const centavos = (v) => Math.round(Math.abs(v) * 100);
-const gasto = (t) => t.valor < 0 && !t.eh_transferencia_propria;
+// "Entra e sai": dinheiro de outra pessoa que só passa pela conta. Fica guardado na categoria como "Repasse: Nome".
+export const ehRepasse = (t) => /^Repasse/.test(t.categoria ?? '');
+const gasto = (t) => t.valor < 0 && !t.eh_transferencia_propria && !ehRepasse(t);
 const DIA_MS = 864e5;
 const emDias = (iso) => Math.round(Date.parse(iso + 'T00:00:00Z') / DIA_MS);
 const isoDe = (ano, mesIdx, dia) => new Date(Date.UTC(ano, mesIdx, dia)).toISOString().slice(0, 10);
@@ -83,4 +85,25 @@ export function proximaFatura(cartao, dia, hoje) {
     vence = no(m - 1) >= hoje ? no(m - 1) : no(m);
   } else if (cartao.vencimento && cartao.vencimento.slice(0, 10) >= hoje) vence = cartao.vencimento.slice(0, 10);
   return vence && { vence, dias: emDias(vence) - emDias(hoje) };
+}
+
+// Saldo de cada "entra e sai": o que chegou menos o que já foi entregue. Positivo = ainda está com você.
+export function repasses(txs) {
+  const m = new Map();
+  for (const t of txs) if (ehRepasse(t)) {
+    if (!m.has(t.categoria)) m.set(t.categoria, { categoria:t.categoria, entrou:0, saiu:0, txs:[] });
+    const r = m.get(t.categoria);
+    r[t.valor > 0 ? 'entrou' : 'saiu'] += centavos(t.valor); r.txs.push(t);
+  }
+  return [...m.values()].map((r) => ({ ...r, entrou:r.entrou / 100, saiu:r.saiu / 100, saldo:(r.entrou - r.saiu) / 100 }))
+    .sort((a, b) => Math.abs(b.saldo) - Math.abs(a.saldo));
+}
+
+// Saídas que podem ser a entrega: Pix ou saque sem classificação, até 10 dias depois de o dinheiro chegar.
+export function possiveisEntregas(txs, categoria) {
+  const chegadas = txs.filter((t) => t.categoria === categoria && t.valor > 0).map((t) => emDias(t.data));
+  return txs.filter((t) => t.valor < 0 && !ehRepasse(t) && !t.eh_transferencia_propria && (t.categoria ?? 'Não identificado') === 'Não identificado'
+    && /PIX|SAQUE/i.test(`${t.descricao_original} ${t.tipo_pagamento ?? ''}`)
+    && chegadas.some((d) => emDias(t.data) >= d && emDias(t.data) - d <= 10))
+    .sort((a, b) => b.data.localeCompare(a.data)).slice(0, 8);
 }
