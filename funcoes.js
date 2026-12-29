@@ -90,12 +90,14 @@ export function proximaFatura(cartao, dia, hoje) {
 }
 
 // Saldo de cada "entra e sai": o que chegou menos o que já foi entregue. Positivo = ainda está com você.
-export function repasses(txs) {
+// acertos: { categoria: data } — até essa data já está tudo resolvido e não entra na conta.
+export function repasses(txs, acertos = {}) {
   const m = new Map();
   for (const t of txs) if (ehRepasse(t)) {
-    if (!m.has(t.categoria)) m.set(t.categoria, { categoria:t.categoria, entrou:0, saiu:0, txs:[] });
+    if (!m.has(t.categoria)) m.set(t.categoria, { categoria:t.categoria, entrou:0, saiu:0, txs:[], acerto:acertos?.[t.categoria] ?? null });
     const r = m.get(t.categoria);
-    r[t.valor > 0 ? 'entrou' : 'saiu'] += centavos(t.valor); r.txs.push(t);
+    r.txs.push(t);
+    if (!r.acerto || t.data > r.acerto) r[t.valor > 0 ? 'entrou' : 'saiu'] += centavos(t.valor);
   }
   return [...m.values()].map((r) => ({ ...r, entrou:r.entrou / 100, saiu:r.saiu / 100, saldo:(r.entrou - r.saiu) / 100 }))
     .sort((a, b) => Math.abs(b.saldo) - Math.abs(a.saldo));
