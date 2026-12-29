@@ -13,6 +13,7 @@
 <style>
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}button,.dia,[data-aba],[data-cat],select{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+summary{cursor:pointer;padding:12px 0;font-size:14px;color:#c4b5fd}
 button:active,.dia:active{opacity:.65}button:disabled{opacity:.25}
 body{margin:0;background:#0d0f1a;color:#f1f2fa;font:16px/1.45 Literata,Georgia,serif;font-variant-numeric:tabular-nums}
 main{max-width:640px;margin:0 auto;padding:6px 14px calc(96px + env(safe-area-inset-bottom))}
@@ -71,7 +72,7 @@ const CORES = ['#a78bfa','#22d3ee','#fb7185','#fbbf24','#34d399','#60a5fa','#f47
 const NEUTRA = '#64748b';
 const GRUPOS = { compras:['Compras e lugares','#a78bfa'], contas:['Contas e impostos','#22d3ee'], fora_curva:['Fora da curva','#fb7185'], pix_pequeno:['Pix abaixo de R$ 100','#fbbf24'] };
 const CATEGORIAS = ['Padaria','Mercado','Empório e distribuidora','Restaurante, lanche e delivery','Carro','Papelaria, loja e cinema','Pet','Doação','Contas e impostos','Não identificado'];
-const ABAS = { inicio:'Início', compras:'Compras', contas:'Contas', fora_curva:'Fora da curva', pix_pequeno:'Pix', entradas:'Entradas', orcamento:'Orçamento', repasses:'Entra e sai', tags:'Tags', assinaturas:'Assinaturas', metas:'Metas', relatorio:'Relatório', ajustes:'Ajustes' };
+const ABAS = { inicio:'Início', compras:'Gastos', contas:'Contas', fora_curva:'Fora da curva', pix_pequeno:'Pix', entradas:'Entradas', orcamento:'Orçamento', repasses:'Entra e sai', tags:'Tags', assinaturas:'Assinaturas', metas:'Metas', relatorio:'Relatório', ajustes:'Ajustes' };
 
 const ICONES = { inicio:'M4 11l8-7 8 7v9h-5v-6H9v6H4z', compras:'M6 8h12l1 12H5zM9 8a3 3 0 016 0', entradas:'M12 4v12M7 11l5 5 5-5M5 20h14', orcamento:'M4 20h16M7 16v-5M12 16V6M17 16v-8', mais:'M5 12h.01M12 12h.01M19 12h.01', contas:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', fora_curva:'M4 17l5-5 4 3 7-9M15 6h5v5', pix_pequeno:'M12 3l9 9-9 9-9-9z', assinaturas:'M5 12a7 7 0 0112-5l2 2M19 5v4h-4M19 12a7 7 0 01-12 5l-2-2M5 19v-4h4', repasses:'M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4', tags:'M4 4h8l8 8-8 8-8-8zM8.5 8.5h.01', metas:'M6 21V4h12l-3 4 3 4H6', relatorio:'M6 3h8l4 4v14H6zM9 12h6M9 16h6', ajustes:'M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 104 0 2 2 0 10-4 0M7 17a2 2 0 104 0 2 2 0 10-4 0', voltar:'M15 5l-7 7 7 7', ir:'M9 5l7 7-7 7', atras:'M20 12H5M11 6l-6 6 6 6', frente:'M4 12h15M13 6l6 6-6 6' };
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"${n === 'mais' ? ' style="stroke-width:3"' : ''}><path d="${ICONES[n]}"/></svg>`;
@@ -218,13 +219,14 @@ function agrupar(l, chave) {
 
 const linha = (t, sinal = false) => `<div class="row dia" data-tx="${esc(t.id)}"><span>${data(t.data)} · ${esc(conta(t.account_id))}${quebrado(t.valor) ? '<span class="selo">quebrado</span>' : ''}${tagsDe(t).map((x) => ` <span class="tag">${esc(x)}</span>`).join('')}</span><span>${sinal && t.valor > 0 ? '+' : sinal ? '−' : ''}${brl(t.valor)}</span></div>`;
 
-function cartoes(l) {
+function cartoes(l, fechado = false) {
   return agrupar(l, (t) => t.nome_final)
     .sort((a, b) => b[1].length - a[1].length || soma(b[1]) - soma(a[1]))
     .map(([nome, ts], i) => `<div class="card lugar" style="--c:${CORES[i % CORES.length]}">
       <div class="row"><b>${esc(nome)}</b><b class="v">${brl(soma(ts))}</b></div>
       <div class="sub">${ts.length}× · média ${brl(soma(ts) / ts.length)}</div>
-      ${ts.sort((a, b) => b.data.localeCompare(a.data)).map((t) => linha(t)).join('')}</div>`).join('') || '<p class="sub">Nada neste mês.</p>';
+      ${ts[0].valor < 0 ? `<div class="chips"><button data-naomeu="${esc(ts[0].id)}">Não é meu</button><button data-comtag="${esc(ts[0].id)}">+ Tag</button></div>` : ''}
+      ${((h) => fechado ? recolher(ts, h) : h)(ts.sort((a, b) => b.data.localeCompare(a.data)).map((t) => linha(t)).join(''))}</div>`).join('') || '<p class="sub">Nada aqui neste período.</p>';
 }
 
 const barra = (rotulo, valor, pct, cor, attrs) => `<button class="barra" style="--c:${cor}" ${attrs}><span class="row"><span>${esc(rotulo)}</span><b>${valor}</b></span><div class="trilho"><i style="width:${pct}%"></i></div></button>`;
@@ -253,10 +255,27 @@ const tela = (g) => {
 
 const DIVISOES = { grupo:'Por tipo', categoria:'Por categoria', banco:'Por banco' };
 let divisao = 'grupo';
+let filtro = 'Todas', periodo = 'mes', qualSaldo = 'tudo', gasto = 'meus', filtroTag = '';
+const TIPOS_GASTO = { meus:'Meus gastos', compras:'Compras', contas:'Contas', fora_curva:'Fora da curva', pix_pequeno:'Pix', outros:'Não são meus' };
+const prefixo = () => ({ mes, ano:mes.slice(0, 4), tudo:'' }[periodo]);
+const textoPeriodo = () => ({ mes:nomeMes(mes), ano:'em ' + mes.slice(0, 4), tudo:'em todo o histórico' }[periodo]);
+const trocaPeriodo = () => `<div class="troca" style="margin-top:10px">${[['mes', 'Mês'], ['ano', 'Ano'], ['tudo', 'Tudo']].map(([k, n]) => `<button data-periodo="${k}" aria-pressed="${k === periodo}">${n}</button>`).join('')}</div>`;
+const mesAMes = (l) => {
+  const m = periodo === 'mes' ? [] : agrupar(l, (t) => t.data.slice(0, 7)).sort((a, b) => b[0].localeCompare(a[0]));
+  return m.length > 1 ? `<h2>Mês a mês</h2><div class="card">${m.map(([k, x]) => `<div class="row"><span>${nomeMes(k)}</span><b>${brl(soma(x))}</b></div>`).join('')}</div>` : '';
+};
+const recolher = (ts, html) => periodo === 'mes' ? html : `<details><summary>${ts.length} ${ts.length === 1 ? 'transação' : 'transações'}</summary>${html}</details>`;
+function gastosDoTipo() {
+  const base = visiveis().filter((t) => t.valor < 0 && t.data.startsWith(prefixo()));
+  if (gasto === 'outros') return base.filter(ehRepasse);
+  return saidas(base).filter((t) => gasto === 'meus' || t.grupo === gasto);
+}
+const gastosFiltrados = () => gastosDoTipo().filter((t) => !filtroTag || tagsDe(t).includes(filtroTag));
+const chips = (attr, lista, atual) => `<div class="chips">${lista.map(([k, n]) => `<button data-${attr}="${k}" aria-pressed="${k === atual}" class="${k === atual ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 
 // Até 7 fatias; o resto vira "Outros" para o gráfico continuar legível.
 function fatias(s) {
-  if (divisao === 'grupo') return Object.entries(GRUPOS).map(([g, [nome, cor]]) => ({ nome, cor, v: soma(s.filter((t) => t.grupo === g)), attrs:`data-aba="${g}"` })).filter((f) => f.v > 0);
+  if (divisao === 'grupo') return Object.entries(GRUPOS).map(([g, [nome, cor]]) => ({ nome, cor, v: soma(s.filter((t) => t.grupo === g)), attrs:`data-aba="${g}" data-tipo="${g}"` })).filter((f) => f.v > 0);
   const l = agrupar(s, divisao === 'banco' ? (t) => conta(t.account_id) || 'Sem conta' : (t) => t.categoria ?? 'Não identificado')
     .map(([nome, ts]) => ({ nome, v: soma(ts), attrs: divisao === 'categoria' ? `data-cat="${esc(nome)}"` : '' })).sort((a, b) => b.v - a.v);
   const resto = l.length > 7 ? l.splice(6) : [];
@@ -302,26 +321,44 @@ function avisoRepasse() {
   return l.length ? `<button class="barra" data-aba="repasses"><span class="row"><span>Não é seu, falta entregar</span><b>${brl(l.reduce((s, r) => s + r.saldo * 100, 0) / 100)}</b></span><span class="sub">${l.map((r) => `${esc(nomeRepasse(r.categoria))} ${brl(r.saldo)}`).join(' · ')}</span></button>` : '';
 }
 
+// Saldo somado das contas. "Só o meu" tira o que falta entregar do entra e sai; "sem as faturas" tira também os cartões.
+function cartaoSaldo() {
+  const l = estado.contas.filter((c) => daVisao(c.id)), cent = (v) => Math.round(Number(v ?? 0) * 100);
+  const total = l.filter((c) => c.tipo !== 'CREDIT').reduce((x, c) => x + cent(c.saldo), 0);
+  const outros = repasses(visiveis()).filter((x) => x.saldo > 0).reduce((x, y) => x + cent(y.saldo), 0);
+  const faturas = l.filter((c) => c.tipo === 'CREDIT').reduce((x, c) => x + Math.max(0, cent(c.saldo)), 0);
+  const v = (total - (qualSaldo === 'tudo' ? 0 : outros) - (qualSaldo === 'livre' ? faturas : 0)) / 100;
+  const nota = { tudo:'Tudo que está nas contas agora', meu:outros ? `Sem ${brl(outros / 100)} que falta entregar` : 'Nada de outras pessoas com você agora', livre:`Sem ${brl(faturas / 100)} de fatura${outros ? ` e ${brl(outros / 100)} que falta entregar` : ''}` }[qualSaldo];
+  return `<div class="card"><div class="sub">Saldo total</div><b style="font-size:26px">${v < 0 ? '−' : ''}${brl(v)}</b><div class="sub">${nota}</div>${chips('saldo', [['tudo', 'Tudo'], ['meu', 'Só o meu'], ['livre', 'Sem as faturas']], qualSaldo)}</div>`;
+}
+
 const telas = {
   inicio() {
     const s = saidas(doMes()), total = soma(s);
     const grupos = Object.entries(GRUPOS).map(([g, [nome, cor]]) => {
       const v = soma(s.filter((t) => t.grupo === g));
-      return barra(nome, brl(v), total ? v / total * 100 : 0, cor, `data-aba="${g}"`);
+      return barra(nome, brl(v), total ? v / total * 100 : 0, cor, `data-aba="${g}" data-tipo="${g}"`);
     }).join('');
     const saldos = estado.contas.filter((c) => daVisao(c.id)).map((c) => `<div class="row"><span>${esc(nomeConta(c))}${c.tipo === 'CREDIT' ? ' <span class="sub">fatura aberta</span>' : ''}</span><b>${c.saldo < 0 ? '−' : ''}${brl(c.saldo ?? 0)}</b></div>`).join('') || '<p class="sub">Nenhuma conta conectada ainda.</p>';
     const ultima = estado.contas.map((c) => c.saldo_em).filter(Boolean).sort().pop();
     const internas = doMes().filter((t) => t.eh_transferencia_propria && (t.valor < 0 || !t.par_transferencia_id));
-    return `<h1>Saíram ${brl(total)} em ${nomeMes(mes).split(' ')[0]}</h1><div class="sub">Entraram ${brl(soma(entradas(doMes())))}${agrupar(entradas(doMes()), renda).map(([n, l]) => ` · ${n} ${brl(soma(l))}`).join('')}</div>${avisoRepasse()}${comparacao()}${lembretes()}${rosca(s, total)}${barrasMeses()}
+    return `<h1>Saíram ${brl(total)} em ${nomeMes(mes).split(' ')[0]}</h1><div class="sub">Entraram ${brl(soma(entradas(doMes())))}${agrupar(entradas(doMes()), renda).map(([n, l]) => ` · ${n} ${brl(soma(l))}`).join('')}</div>${cartaoSaldo()}${avisoRepasse()}${comparacao()}${lembretes()}${rosca(s, total)}${barrasMeses()}
       <div class="card">${saldos}${ultima ? `<div class="sub">Atualizado em ${new Date(ultima).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short' })}</div>` : ''}</div>
       <button class="pri" id="atualizar">Atualizar agora</button>${grupos}
       ${internas.length ? `<h2>Entre minhas contas</h2><div class="card">${internas.map((t) => linha(t)).join('')}</div>` : ''}`;
   },
   compras() {
-    const cats = agrupar(saidas(doMes()).filter((t) => t.grupo === 'compras'), (t) => t.categoria ?? 'Não identificado')
-      .sort((a, b) => (a[0] === 'Não identificado') - (b[0] === 'Não identificado') || b[1].length - a[1].length);
-    const max = Math.max(1, ...cats.map(([, l]) => l.length));
-    return `<h1>Compras e lugares</h1>` + cats.map(([c, l], i) => barra(c, `${l.length}× · ${brl(soma(l))}`, l.length / max * 100, CORES[i % CORES.length], `data-cat="${esc(c)}" data-so="compras"`)).join('');
+    const doTipo = gastosDoTipo(), tags = [...new Set(doTipo.flatMap(tagsDe))].sort((a, b) => a.localeCompare(b));
+    if (filtroTag && !tags.includes(filtroTag)) tags.unshift(filtroTag);
+    const l = gastosFiltrados();
+    const cats = agrupar(l, (t) => t.categoria ?? NAO).sort((a, b) => (a[0] === NAO) - (b[0] === NAO) || soma(b[1]) - soma(a[1]));
+    const max = Math.max(1, ...cats.map(([, ts]) => soma(ts)));
+    return `<h1>Gastos</h1><div class="sub">${brl(soma(l))}</div>
+      <div class="sub">${TIPOS_GASTO[gasto]}${filtroTag ? ` com #${esc(filtroTag)}` : ''}, ${textoPeriodo()}</div>${trocaPeriodo()}${chips('gasto', Object.entries(TIPOS_GASTO), gasto)}
+      ${tags.length ? `<div class="sub" style="margin-top:12px">Tags</div>${chips('ftag', tags.map((x) => [esc(x), '#' + esc(x)]), esc(filtroTag))}` : ''}
+      ${mesAMes(l)}<h2>${gasto === 'outros' ? 'De quem é' : 'Por categoria'}</h2>`
+      + (cats.map(([c, ts], n) => barra(rotulo(c), `${ts.length}× · ${brl(soma(ts))}`, soma(ts) / max * 100, CORES[n % CORES.length], `data-cat="${esc(c)}" data-so="filtro"`)).join('')
+      || `<p class="sub">${gasto === 'outros' ? 'Nada aqui. Abra um gasto e toque em "Não é meu".' : 'Nada aqui neste período.'}</p>`);
   },
   categoria() {
     if (cat.startsWith('#')) {
@@ -336,20 +373,30 @@ const telas = {
         ${talvez.length ? `<h2>Alguma destas foi a entrega?</h2>${talvez.map((t) => `<div class="card"><div class="row"><b>${esc(t.nome_final)}</b><b>${brl(t.valor)}</b></div><div class="sub">${data(t.data)} · ${esc(conta(t.account_id))}</div><div class="chips"><button data-entrega="${esc(t.id)}">Sim, foi a entrega</button></div></div>`).join('')}` : ''}
         <h2>Tudo que passou</h2><div class="card">${x.txs.sort((a, b) => b.data.localeCompare(a.data)).map((t) => `<div class="sub" style="margin-top:8px">${esc(t.nome_final)}</div>${linha(t, true)}`).join('')}</div>`;
     }
-    const l = saidas(doMes()).filter((t) => (t.categoria ?? 'Não identificado') === cat && (!so || t.grupo === so));
-    return `<h1>${esc(cat)}</h1><div class="sub">${brl(soma(l))}</div>${cartoes(l)}`;
+    const l = (so ? gastosFiltrados() : saidas(doMes())).filter((t) => (t.categoria ?? NAO) === cat);
+    return `<h1>${esc(cat)}</h1><div class="sub">${brl(soma(l))}</div>${so ? `<div class="sub">${TIPOS_GASTO[gasto]}${filtroTag ? ` com #${esc(filtroTag)}` : ''}, ${textoPeriodo()}</div>` : ''}${cartoes(l, !!so)}`;
   },
   contas: () => tela('contas'),
   fora_curva: () => tela('fora_curva'),
   pix_pequeno: () => tela('pix_pequeno'),
   entradas() {
-    const todas = entradas(doMes()), por = new Map(agrupar(todas, renda));
-    const secao = (nome) => {
-      const l = por.get(nome); if (!l) return '';
-      return `<h2 class="row"><span>${nome}</span><span>${brl(soma(l))}</span></h2>` + agrupar(l, (t) => t.nome_final).sort((a, b) => soma(b[1]) - soma(a[1])).map(([n, ts]) => `<div class="card"><div class="row"><b>${esc(n)}</b><b>${brl(soma(ts))}</b></div>
-        <div class="chips">${RENDAS.map((x) => `<button data-renda="${x}" data-de="${esc(ts[0].id)}" class="${x === nome ? 'on' : ''}">${x}</button>`).join('')}<button data-repassar="${esc(ts[0].id)}">Entra e sai</button></div>${ts.map((t) => linha(t)).join('')}</div>`).join('');
+    const pre = prefixo();
+    const base = visiveis().filter((t) => t.data.startsWith(pre) && t.valor > 0);
+    const tipos = { 'Todas':entradas(base), 'Salário':[], 'Outra renda':[], 'Entra e sai':base.filter(ehRepasse), 'Falta classificar':[] };
+    for (const t of tipos.Todas) tipos[renda(t)].push(t);
+    const lista = tipos[filtro];
+    const pessoa = ([n, ts]) => {
+      const nome = filtro === 'Entra e sai' ? '' : renda(ts[0]), linhas = ts.sort((a, b) => b.data.localeCompare(a.data)).map((t) => linha(t)).join('');
+      const botoes = nome ? `<div class="chips">${RENDAS.map((x) => `<button data-renda="${x}" data-de="${esc(ts[0].id)}" class="${x === nome ? 'on' : ''}">${x}</button>`).join('')}<button data-repassar="${esc(ts[0].id)}">Entra e sai</button></div>` : `<div class="sub">${esc(nomeRepasse(ts[0].categoria))}</div>`;
+      return `<div class="card"><div class="row"><b>${esc(n)}</b><b>${brl(soma(ts))}</b></div>${botoes}${recolher(ts, linhas)}</div>`;
     };
-    return `<h1>Entradas</h1><div class="sub">${brl(soma(todas))}</div>${['Falta classificar', ...RENDAS].map(secao).join('') || '<p class="sub">Nada neste mês.</p>'}`;
+    const secao = (nome, l) => l.length ? `<h2 class="row"><span>${nome}</span><span>${brl(soma(l))}</span></h2>` + agrupar(l, (t) => t.nome_final).sort((a, b) => soma(b[1]) - soma(a[1])).map(pessoa).join('') : '';
+    return `<h1>Entradas</h1><div class="sub">${brl(soma(lista))}</div>
+      <div class="sub">${filtro === 'Todas' ? 'Toda a sua renda' : filtro}, ${textoPeriodo()}</div>
+      ${trocaPeriodo()}
+      ${chips('filtro', Object.keys(tipos).map((k) => [k, k]), filtro)}
+      ${mesAMes(lista)}
+      ${(filtro === 'Todas' ? ['Falta classificar', ...RENDAS].map((n) => secao(n, tipos[n])).join('') : secao(filtro, lista)) || '<p class="sub">Nada aqui neste período.</p>'}`;
   },
   repasses() {
     const l = repasses(visiveis());
@@ -413,7 +460,7 @@ function desenhar() {
     + (['ajustes', 'metas'].includes(aba) || !mei().size ? '' : `<select id="visao" aria-label="Contas">${[['tudo', 'Todas as contas'], ['pessoal', 'Só pessoal'], ['mei', 'Só MEI']].map(([v, n]) => `<option value="${v}" ${v === visao ? 'selected' : ''}>${n}</option>`).join('')}</select>`)
     + (['ajustes', 'metas', 'assinaturas', 'repasses'].includes(aba) ? '' : `<div class="passo">${setaMes(1, 'voltar', 'Mês anterior')}<select id="mes" aria-label="Mês">${meses.map((m) => `<option value="${m}" ${m === mes ? 'selected' : ''}>${nomeMes(m)}</option>`).join('')}</select>${setaMes(-1, 'ir', 'Próximo mês')}</div>`)
     + telas[cat ? 'categoria' : aba]();
-  const titulo = (cat && rotulo(cat)) ?? GRUPOS[aba]?.[0] ?? ABAS[aba], h1 = app.querySelector('h1');
+  const titulo = (cat && rotulo(cat)) ?? (aba === 'compras' ? 'Gastos' : GRUPOS[aba]?.[0]) ?? ABAS[aba], h1 = app.querySelector('h1');
   if (h1?.textContent === titulo) h1.className = 'oculto';
   $('#topo').hidden = false;
   $('#topo').innerHTML = `<div><button data-voltar aria-label="Voltar" ${passo ? '' : 'disabled'}>${ico('atras')}</button><b>${esc(titulo)}</b><button data-avancar aria-label="Avançar" ${passo < ultimo ? '' : 'disabled'}>${ico('frente')}</button></div>`;
@@ -434,16 +481,18 @@ function campoCategoria(atual = NAO, tipo = 'regra') {
 const lerCategoria = (v) => v.cat === '__rep' ? 'Repasse: ' + v.novo.trim() : v.cat === '__cat' ? v.novo.trim() : v.cat;
 const lerTags = (x) => [...new Set(String(x ?? '').split(',').map((y) => y.replace(/^[\s#]+/, '').trim()).filter(Boolean))];
 
-function editarTx(t, preset) {
+function editarTx(t, preset, foco) {
+  const iguais = estado.txs.filter((x) => chaveDe(x) === chaveDe(t)).length;
   const tags = tagsDe(t), saque = /SAQUE/i.test(t.descricao_original);
   dlg.innerHTML = `<form id="ftx" data-id="${esc(t.id)}"><p class="sub">${esc(t.descricao_original)} · ${brl(t.valor)}</p>
     <label>Nome<input name="nome" required value="${esc(t.nome_final)}"></label>
     ${campoCategoria(preset ?? t.categoria ?? NAO, t.valor > 0 ? 'entra' : 'sai')}
     <label>Tags (separe por vírgula)<input name="tags" value="${esc(tags.join(', '))}" placeholder="viagem, casa" autocapitalize="none"></label>
     ${todasTags().length ? `<div class="chips">${todasTags().map((x) => `<button type="button" data-tag="${esc(x)}" class="${tags.includes(x) ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>` : ''}
-    <label class="check"><input type="checkbox" name="sempre" ${saque ? '' : 'checked'}> Aplicar sempre que aparecer esse nome</label>
+    <label class="check"><input type="checkbox" name="sempre" ${saque || (preset && t.valor < 0 && iguais < 2) ? '' : 'checked'}> Aplicar ${iguais > 1 ? `nas ${iguais} transações desse nome e nas próximas` : 'também nas próximas desse nome'}</label>
     <button class="pri">Salvar</button> <button type="button" data-fechar>Cancelar</button></form>`;
   dlg.showModal();
+  if (foco) dlg.querySelector(`[name=${foco}]`).focus();
 }
 
 function editarMeta(i) {
@@ -499,14 +548,21 @@ async function tentar(fn) {
 }
 
 document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-renda],[data-repassar],[data-entrega],[data-tag],[data-aba],[data-cat],[data-voltar],[data-avancar],[data-mes],[data-tx],[data-regra],[data-fechar],[data-apagar],[data-meta],[data-apagar-meta],[data-das],[data-div],[data-mais],#atualizar,#pdf,#sair');
+  const el = e.target.closest('[data-gasto],[data-ftag],[data-naomeu],[data-comtag],[data-filtro],[data-periodo],[data-saldo],[data-renda],[data-repassar],[data-entrega],[data-tag],[data-aba],[data-cat],[data-voltar],[data-avancar],[data-mes],[data-tx],[data-regra],[data-fechar],[data-apagar],[data-meta],[data-apagar-meta],[data-das],[data-div],[data-mais],#atualizar,#pdf,#sair');
   if (!el) return;
   const d = el.dataset;
-  if (d.renda) { const t = estado.txs.find((x) => x.id === d.de); el.textContent = 'Salvando…'; el.parentElement.querySelectorAll('button').forEach((b) => { b.disabled = true; }); tentar(() => classificarRenda(t, d.renda)); }
+  if (d.gasto) { gasto = d.gasto; filtroTag = ''; desenhar(); }
+  else if (d.ftag) { filtroTag = filtroTag === d.ftag ? '' : d.ftag; desenhar(); }
+  else if (d.naomeu) editarTx(estado.txs.find((t) => t.id === d.naomeu), listaRepasses()[0] ?? '__rep', listaRepasses().length ? 'cat' : 'novo');
+  else if (d.comtag) editarTx(estado.txs.find((t) => t.id === d.comtag), undefined, 'tags');
+  else if (d.filtro) { filtro = d.filtro; desenhar(); }
+  else if (d.periodo) { periodo = d.periodo; desenhar(); }
+  else if (d.saldo) { qualSaldo = d.saldo; desenhar(); }
+  else if (d.renda) { const t = estado.txs.find((x) => x.id === d.de); el.textContent = 'Salvando…'; el.parentElement.querySelectorAll('button').forEach((b) => { b.disabled = true; }); tentar(() => classificarRenda(t, d.renda)); }
   else if (d.repassar) editarTx(estado.txs.find((t) => t.id === d.repassar), listaRepasses()[0] ?? '__rep');
   else if (d.entrega) { el.disabled = true; tentar(() => mudarUma(estado.txs.find((t) => t.id === d.entrega), { categoria:cat, grupo:'compras' })); }
   else if (d.tag) { const c = el.form.elements.tags, l = lerTags(c.value), tem = l.includes(d.tag); c.value = (tem ? l.filter((x) => x !== d.tag) : [...l, d.tag]).join(', '); el.classList.toggle('on', !tem); }
-  else if (d.aba) irPara(d.aba);
+  else if (d.aba) { if (d.tipo && d.aba === 'compras') { gasto = d.tipo; filtroTag = ''; periodo = 'mes'; } irPara(d.aba); }
   else if (d.cat) irPara(aba, d.cat, d.so ?? null);
   else if (d.voltar !== undefined) { if (passo) history.back(); }
   else if (d.avancar !== undefined) { if (passo < ultimo) history.forward(); }
@@ -619,7 +675,7 @@ function demo() {
       t(12, -34, 'Loja Desconhecida', 'Não identificado', 'compras'), t(10, -240.18, 'Energia Exemplo', 'Contas e impostos', 'contas'),
       t(8, -150, 'Pessoa Fictícia Um', 'Não identificado', 'fora_curva'), t(14, -20, 'Pessoa Fictícia Dois', 'Não identificado', 'pix_pequeno'),
       t(1, 3200, 'Cliente Exemplo', 'Não identificado', 'entrada'),
-      t(6, 300, 'Tio Exemplo', 'Não identificado', 'entrada'), t(7, -200, 'Pix Avó Exemplo', 'Não identificado', 'fora_curva'),
+      t(1, 2800, 'Cliente Exemplo', 'Não identificado', 'entrada', 'a', ant), t(6, 300, 'Tio Exemplo', 'Não identificado', 'entrada'), t(7, -200, 'Pix Avó Exemplo', 'Não identificado', 'fora_curva'),
       t(4, -500, 'Transferência', 'Não identificado', 'interna', 'a', m, { par_transferencia_id:'x' }),
       t(6, -610, 'Mercado Modelo', 'Mercado', 'compras', 'a', ant),
       t(5, -39.9, 'Vídeo Exemplo', 'Não identificado', 'compras', 'k', ant), t(5, -39.9, 'Vídeo Exemplo', 'Não identificado', 'compras', 'k'),
